@@ -32,7 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -96,7 +96,14 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", tint = Color.White) }
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text("${s.type.label} · ${s.worker}", color = C.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(
+                        "${s.type.label} · ${s.place.ifEmpty { "장소 없음" }}", color = Color.White, fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1,
+                    )
+                    Text(
+                        "${s.worker.ifEmpty { "작업자" }} · ${java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.KOREA).format(java.util.Date(s.createdAt))} 시작",
+                        color = C.muted2, fontSize = 11.sp, maxLines = 1,
+                    )
                     if (app.scannerConnected) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Bluetooth, null, tint = C.blue, modifier = Modifier.size(12.dp))
@@ -116,7 +123,7 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
                 } else {
                     Text(
                         "${s.totalQty()}개", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(C.panel).clickable { app.screen = Screen.BOXES }
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(C.panel).clickable { app.recordsBox = null; app.screen = Screen.RECORDS }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
@@ -157,10 +164,15 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
         ResultPanel(app)
 
         // ---------- 최근 기록 ----------
-        Text(
-            "최근 기록 · 눌러서 수정 · 취소", color = C.muted2, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp),
-        )
+        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("최근 기록 · 눌러서 수정", color = C.muted2, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(
+                "전체 기록 보기 ›", color = C.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                    app.recordsBox = if (s.boxMode) s.currentBox else null; app.screen = Screen.RECORDS
+                }.padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+        }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             items(app.recentRecords(8), key = { it.id }) { r ->
                 Row(
@@ -169,6 +181,7 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
                     }.padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Text("#${app.seqInBox(r)}", color = C.muted2, fontFamily = Mono, fontSize = 12.sp, modifier = Modifier.width(36.dp))
                     Text(r.code, color = Color(0xFFE6E8EB), fontFamily = Mono, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text(if (r.editedFrom != null) "수정" else r.method.label, color = C.muted2, fontSize = 11.sp)
                     val exp = Compare.expectedQty(s, r.code)
@@ -177,10 +190,14 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
                         if (exp != null) "$total/$exp" else "${r.qty}", color = Color.White, fontFamily = Mono,
                         fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp),
                     )
-                    Box(
-                        Modifier.size(44.dp, 36.dp).clip(RoundedCornerShape(10.dp)).background(C.ctrl).clickable { app.deleteRecord(r.id) },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.AutoMirrored.Filled.Undo, "취소", tint = C.muted, modifier = Modifier.size(16.dp)) }
+                    Row(
+                        Modifier.height(36.dp).clip(RoundedCornerShape(10.dp)).background(C.ctrl).clickable { app.deleteRecord(r.id) }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Delete, null, tint = C.redBright, modifier = Modifier.size(15.dp))
+                        Text(" 삭제", color = C.redBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -193,7 +210,10 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
             }
             ToolButton(Icons.Filled.Keyboard, "직접 입력") { app.entry = EntryDraft(EntryDraft.Mode.NEW) }
             ToolButton(Icons.Filled.TextFields, if (app.ocrBusy) "읽는 중" else "글자 읽기") {
-                if (!app.pocketMode && cameraGranted) app.ocrBusy = true
+                if (cameraGranted) {
+                    app.pocketMode = false // 주머니 모드면 카메라를 다시 켜고 읽음
+                    app.ocrBusy = true
+                }
             }
         }
         Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -240,6 +260,21 @@ private fun ResultPanel(app: AppState) {
             .background(bg).border(2.dp, border, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val del = app.lastDeleted
+        if (ev == null && del != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("삭제됨", color = C.redBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(del.first.code, color = C.muted, fontFamily = Mono, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(
+                    "되돌리기", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(C.blue).clickable { app.undoDelete() }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+            return@Column
+        }
         if (ev == null) {
             Text(
                 if (app.paused) "일시정지 중" else "바코드를 화면 가운데에 비춰 주세요",
@@ -262,18 +297,24 @@ private fun ResultPanel(app: AppState) {
                 Text(" $label", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.weight(1f))
-            val inBox = s.boxRecords(s.currentBox).filter { it.code == ev.code }.sumOf { it.qty }
-            if (s.boxMode) Text("이 박스 ${inBox}개째  ", color = C.muted, fontSize = 13.sp)
-            if (ev.recordId != null && s.records.any { it.id == ev.recordId }) {
+            val rec = ev.recordId?.let { id -> s.records.firstOrNull { it.id == id } }
+            if (rec != null) {
+                Text("${if (s.boxMode) "이 박스 " else ""}${app.seqInBox(rec)}번째  ", color = C.muted, fontSize = 13.sp)
                 Text(
-                    "수정", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    "수정", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(C.ctrl).clickable {
-                        val r = s.records.first { it.id == ev.recordId }
-                        app.entry = EntryDraft(EntryDraft.Mode.EDIT, r.code, r.qty, r.method, r.id, r.code)
-                    }.padding(horizontal = 14.dp, vertical = 9.dp),
+                        app.entry = EntryDraft(EntryDraft.Mode.EDIT, rec.code, rec.qty, rec.method, rec.id, rec.code)
+                    }.padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "삭제", color = C.redBright, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(C.ctrl).clickable { app.deleteRecord(rec.id) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                 )
             }
         }
+        if (ev == null) return@Column
         CodeSegments(ev.code, size = 22.sp)
         val desc = EpmaCode.describe(ev.code)
         if (desc.isNotEmpty()) {
@@ -295,7 +336,7 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
         BarcodeAnalyzer(
             acceptCode = { app.acceptCode(it) },
             onDetection = { app.detection = it },
-            onConfirmed = { code -> if (app.entry == null) app.record(code, InputMethod.CAMERA) },
+            onConfirmed = { code -> if (app.entry == null && app.cameraAutoRecord) app.record(code, InputMethod.CAMERA) },
             onOcr = { code ->
                 app.ocrBusy = false
                 if (code == null) app.toast = "코드를 찾지 못했어요. 직접 입력해 주세요."
@@ -360,6 +401,14 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
                 )
             }
         }
+        Text(
+            if (app.cameraAutoRecord) "카메라 자동 인식 켜짐" else "카메라 자동 인식 꺼짐",
+            color = if (app.cameraAutoRecord) Color(0xFF19C37D) else C.muted,
+            fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = 0.6f)).clickable { app.cameraAutoRecord = !app.cameraAutoRecord }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        )
         Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (app.torchOn) Badge("손전등 켜짐", C.yellow)
             if (app.paused) Badge("일시정지", Color.White)

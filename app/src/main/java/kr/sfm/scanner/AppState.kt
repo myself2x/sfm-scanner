@@ -23,7 +23,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-enum class Screen { START, SCAN, BOXES, IMPORT, EXPORT }
+enum class Screen { START, SCAN, BOXES, RECORDS, IMPORT, EXPORT }
 
 /** 방금 기록된 결과 (스캔 화면의 큰 코드 패널) */
 data class LastEvent(val recordId: Long?, val code: String, val verdict: Verdict, val at: Long)
@@ -55,6 +55,13 @@ class AppState(context: Context) {
     var torchOn by mutableStateOf(false)
     var pocketMode by mutableStateOf(false)
     var scannerConnected by mutableStateOf(false)
+        private set
+    /** 카메라가 바코드를 보면 자동 기록할지. 스캐너가 연결되면 기본 꺼짐 (글자 읽기는 계속 사용 가능) */
+    var cameraAutoRecord by mutableStateOf(true)
+    /** 방금 삭제한 기록 (되돌리기용): 기록과 원래 위치 */
+    var lastDeleted by mutableStateOf<Pair<ScanRecord, Int>?>(null)
+    /** 기록 보기 화면의 박스 필터 (null = 전체) */
+    var recordsBox by mutableStateOf<Int?>(null)
     var entry by mutableStateOf<EntryDraft?>(null)
     var ocrBusy by mutableStateOf(false)
     var toast by mutableStateOf<String?>(null)
@@ -67,6 +74,31 @@ class AppState(context: Context) {
 
     val sessions: List<Session> get() { rev; return store.list() }
 
+    // 중복 입력 방지용
+    private var dupCode: String? = null
+    private var dupAt = 0L
+    private var dupMethod: InputMethod? = null
+
+    fun updateScannerConnected(connected: Boolean) {
+        if (connected != scannerConnected) {
+            scannerConnected = connected
+            cameraAutoRecord = !connected
+        }
+    }
+
+    /** 작업이 바뀔 때 화면에 남은 표시를 모두 비움 */
+    private fun resetView() {
+        lastEvent = null
+        lastDeleted = null
+        detection = null
+        paused = false
+        entry = null
+        ocrBusy = false
+        recordsBox = null
+        dupCode = null
+        trackerResetTick++
+    }
+
     // ---------- 작업 ----------
 
     fun newSession(type: WorkType, worker: String, place: String, boxMode: Boolean): Session {
@@ -78,19 +110,21 @@ class AppState(context: Context) {
         s.epma.outType = type.epmaOutType
         s.epma.outDate = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date())
         session = s
+        resetView()
         commit()
         return s
     }
 
     fun open(id: String) {
         session = store.load(id)
-        lastEvent = null
+        resetView()
         rev++
     }
 
     fun deleteSession(id: String) {
         store.delete(id)
         if (session?.id == id) session = null
+        resetView()
         rev++
     }
 
@@ -111,6 +145,17 @@ class AppState(context: Context) {
         val code = EpmaCode.normalize(rawCode)
         if (code.isEmpty()) return
         val now = System.currentTimeMillis()
+        // 같은 코드가 1초 안에 카메라와 스캐너로 동시에 들어오거나, 스캐너가 0.5초 안에 두 번 보내면 한 번만 기록
+        if (method == InputMethod.CAMERA || method == InputMethod.SCANNER) {
+            val gap = now - dupAt
+            val sameCode = code == dupCode
+            val crossDup = sameCode && gap < 1000 && dupMethod != method &&
+                (dupMethod == InputMethod.CAMERA || dupMethod == InputMethod.SCANNER)
+            val scannerDup = sameCode && gap < 500 && method == InputMethod.SCANNER && dupMethod == InputMethod.SCANNER
+            if (crossDup || scannerDup) return
+            dupCode = code; dupAt = now; dupMethod = method
+        }
+        lastDeleted = null
         val rec = ScanRecord(
             id = now * 10 + (s.records.size % 10), code = code, qty = qty.coerceAtLeast(1),
             boxNo = s.currentBox, method = method, time = now, reason = reason,
@@ -131,10 +176,30 @@ class AppState(context: Context) {
 
     fun deleteRecord(id: Long) {
         val s = session ?: return
-        s.records.removeAll { it.id == id }
+        val idx = s.records.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val rec = s.records.removeAt(idx)
+        lastDeleted = rec to idx
         if (lastEvent?.recordId == id) lastEvent = null
+        dupCode = null
         trackerResetTick++
         commit()
+        feedback.deleted(pocketMode)
+    }
+
+    fun undoDelete() {
+        val s = session ?: return
+        val (rec, idx) = lastDeleted ?: return
+        s.records.add(idx.coerceIn(0, s.records.size), rec)
+        lastDeleted = null
+        lastEvent = LastEvent(rec.id, rec.code, Compare.verdict(s, rec.code, rec.boxNo), System.currentTimeMillis())
+        commit()
+    }
+
+    /** 박스 안에서 몇 번째 기록인지 (찍은 순서) */
+    fun seqInBox(r: ScanRecord): Int {
+        val s = session ?: return 0
+        return s.records.filter { it.boxNo == r.boxNo }.indexOfFirst { it.id == r.id } + 1
     }
 
     fun editRecord(id: Long, newCode: String, qty: Int) {

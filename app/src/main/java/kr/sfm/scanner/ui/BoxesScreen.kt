@@ -189,7 +189,12 @@ private fun BoxDialog(app: AppState, b: WorkBox, onClose: () -> Unit) {
                     }
                     OutlinedTextField(manual, { manual = it.trim() }, label = { Text("전표번호 직접 입력") }, singleLine = true)
                 }
-                Text("박스 내용 (${recs.values.sum()}개)", fontWeight = FontWeight.Bold)
+                Text(
+                    "이 박스 기록 보기 (찍은 순서 · 수정·삭제) ›", color = Color.White, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(C.ink)
+                        .clickable { app.recordsBox = b.no; onClose(); app.screen = Screen.RECORDS }.padding(12.dp),
+                )
+                Text("코드별 합계 (${recs.values.sum()}개)", fontWeight = FontWeight.Bold)
                 recs.toSortedMap().forEach { (code, q) ->
                     Row { Text(code, fontFamily = Mono, modifier = Modifier.weight(1f)); Text("$q") }
                 }

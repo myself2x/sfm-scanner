@@ -43,6 +43,11 @@ class Feedback(context: Context) {
         say(speech)
     }
 
+    fun deleted(speak: Boolean) {
+        vibrate(40)
+        if (speak) say("삭제")
+    }
+
     fun say(text: String) {
         if (voiceOn && ttsReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sfm")
     }

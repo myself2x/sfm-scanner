@@ -32,6 +32,7 @@ import kr.sfm.scanner.ui.BoxesScreen
 import kr.sfm.scanner.ui.EntrySheet
 import kr.sfm.scanner.ui.ExportScreen
 import kr.sfm.scanner.ui.ImportScreen
+import kr.sfm.scanner.ui.RecordsScreen
 import kr.sfm.scanner.ui.ScanScreen
 import kr.sfm.scanner.ui.SfmTheme
 import kr.sfm.scanner.ui.StartScreen
@@ -48,7 +49,7 @@ class MainActivity : ComponentActivity() {
         scannerInput = ScannerInput { code ->
             if (app.session != null && app.entry == null) app.record(code, InputMethod.SCANNER)
         }
-        deviceListener = ScannerInput.watch(this) { app.scannerConnected = it }
+        deviceListener = ScannerInput.watch(this) { app.updateScannerConnected(it) }
         handleShare(intent)
 
         setContent {
@@ -79,6 +80,7 @@ class MainActivity : ComponentActivity() {
                         Screen.START -> StartScreen(app)
                         Screen.SCAN -> ScanScreen(app, cameraGranted) { permission.launch(Manifest.permission.CAMERA) }
                         Screen.BOXES -> BoxesScreen(app)
+                        Screen.RECORDS -> RecordsScreen(app)
                         Screen.IMPORT -> ImportScreen(app)
                         Screen.EXPORT -> ExportScreen(app)
                     }

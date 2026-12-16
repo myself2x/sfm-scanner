@@ -7,14 +7,15 @@ package kr.sfm.scanner.domain
  *  │   │    │      │    └ 사이즈 (2자리, 영문/숫자)
  *  │   │    │      └ 컬러 (영문 1 + 숫자 2)
  *  │   │    └ SFM코드 (5자리, 첫 자리 = 의류 종류)
- *  │   └ 연도(영문) + 시즌(1=SS, 2=FW) + 카테고리(M=남성, F=여성)
+ *  │   └ 연도(숫자·영문) + 시즌(0=시즌리스, 1=SS, 2=FW) + 카테고리(M=남성, F=여성)
  *  └ 브랜드코드 (영문 2)
  */
 object EpmaCode {
 
     const val LENGTH = 15
 
-    private val STRICT = Regex("^[A-Z]{2}[A-Z][12][A-Z][0-9A-Z]{5}[A-Z][0-9]{2}[0-9A-Z]{2}$")
+    // 3번째(연도) = 숫자 또는 영문, 4번째(시즌) = 숫자 (0 시즌리스, 1 SS, 2 FW)
+    private val STRICT = Regex("^[A-Z]{2}[0-9A-Z][0-9][A-Z][0-9A-Z]{5}[A-Z][0-9]{2}[0-9A-Z]{2}$")
 
     /** EPMA 코드처럼 생긴 토큰 (불러오기용 느슨한 패턴) */
     val LOOSE = Regex("[A-Z]{2}[A-Z0-9]{13}")
@@ -57,7 +58,7 @@ object EpmaCode {
         val size = code.substring(13, 15)
         return listOf(
             Segment(brand, brand.all { it in 'A'..'Z' }),
-            Segment(ysc, ysc[0] in 'A'..'Z' && (ysc[1] == '1' || ysc[1] == '2') && ysc[2] in 'A'..'Z'),
+            Segment(ysc, ysc[0].isLetterOrDigit() && ysc[1].isDigit() && ysc[2] in 'A'..'Z'),
             Segment(sfm, sfm.all { it.isLetterOrDigit() }),
             Segment(color, color[0] in 'A'..'Z' && color[1].isDigit() && color[2].isDigit()),
             Segment(size, size.all { it.isLetterOrDigit() }),
@@ -69,15 +70,27 @@ object EpmaCode {
         if (code.length != LENGTH) return emptyList()
         val out = mutableListOf<String>()
         out += BRANDS[code.substring(0, 2)] ?: "브랜드 ${code.substring(0, 2)}"
-        val yearChar = code[2]
-        val year = if (yearChar in 'A'..'Z') 2021 + (yearChar - 'A') else null
-        val season = when (code[3]) { '1' -> "SS"; '2' -> "FW"; else -> "?" }
+        val year = yearOf(code[2])
+        val season = when (code[3]) {
+            '0' -> "시즌리스"
+            '1' -> "SS"
+            '2' -> "FW"
+            else -> "시즌 ${code[3]}"
+        }
         val cat = when (code[4]) { 'M' -> "남성"; 'F' -> "여성"; else -> code[4].toString() }
         out += "${year ?: "?"} $season $cat"
         out += CATEGORY_KIND[code[5]] ?: "코드 ${code.substring(5, 10)}"
         out += "컬러 ${code.substring(10, 13)}"
         out += "사이즈 ${code.substring(13, 15)}"
         return out
+    }
+
+    /** 연도 자리: 1~9 = 2011~2019, 0 = 2020, A = 2021, B = 2022 … */
+    fun yearOf(c: Char): Int? = when (c) {
+        '0' -> 2020
+        in '1'..'9' -> 2010 + (c - '0')
+        in 'A'..'Z' -> 2021 + (c - 'A')
+        else -> null
     }
 
     /**
@@ -87,7 +100,7 @@ object EpmaCode {
     fun correct(raw: String): String {
         val s = normalize(raw)
         if (s.length != LENGTH) return s
-        val letterPos = setOf(0, 1, 2, 4, 10)
+        val letterPos = setOf(0, 1, 4, 10)
         val digitPos = setOf(3, 11, 12)
         val toLetter = mapOf('0' to 'O', '1' to 'I', '8' to 'B', '5' to 'S', '2' to 'Z', '6' to 'G')
         val toDigit = mapOf('O' to '0', 'Q' to '0', 'D' to '0', 'I' to '1', 'L' to '1', 'B' to '8', 'S' to '5', 'Z' to '2', 'G' to '6')

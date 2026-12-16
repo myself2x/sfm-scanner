@@ -60,6 +60,7 @@ fun StartScreen(app: AppState) {
     var boxMode by remember { mutableStateOf(prefs.getBoolean("boxMode", true)) }
     var strict by remember { mutableStateOf(prefs.getBoolean("strict", true)) }
     var deleting by remember { mutableStateOf<Session?>(null) }
+    var resuming by remember { mutableStateOf<Session?>(null) }
 
     fun start(goImport: Boolean) {
         prefs.edit().putString("type", type.name).putString("worker", worker).putString("place", place)
@@ -82,7 +83,7 @@ fun StartScreen(app: AppState) {
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text("SFM 스캐너", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("SFM 스캐너 v${kr.sfm.scanner.BuildConfig.VERSION_NAME}", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text("새 작업", color = C.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             }
             Row(
@@ -149,7 +150,7 @@ fun StartScreen(app: AppState) {
             list.take(15).forEach { s ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White)
-                        .clickable { app.open(s.id); app.screen = Screen.SCAN }.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                        .clickable { resuming = s }.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -162,6 +163,16 @@ fun StartScreen(app: AppState) {
             }
         }
         Spacer(Modifier.height(20.dp))
+    }
+
+    resuming?.let { s ->
+        AlertDialog(
+            onDismissRequest = { resuming = null },
+            title = { Text("이 작업을 이어서 할까요?") },
+            text = { Text("${s.type.label} · ${s.place.ifEmpty { "장소 없음" }} · ${s.worker}\n지금까지 ${s.totalQty()}개 기록. 새 기록은 이 작업에 더해집니다.") },
+            confirmButton = { TextButton(onClick = { app.open(s.id); app.screen = Screen.SCAN; resuming = null }) { Text("이어서 하기") } },
+            dismissButton = { TextButton(onClick = { resuming = null }) { Text("취소") } },
+        )
     }
 
     deleting?.let { s ->
