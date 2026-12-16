@@ -1,0 +1,187 @@
+package kr.sfm.scanner.ui
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kr.sfm.scanner.AppState
+import kr.sfm.scanner.Screen
+import kr.sfm.scanner.data.Session
+import kr.sfm.scanner.data.WorkType
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun StartScreen(app: AppState) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("start", Context.MODE_PRIVATE) }
+    var type by remember { mutableStateOf(WorkType.valueOf(prefs.getString("type", WorkType.INVENTORY.name)!!)) }
+    var worker by remember { mutableStateOf(prefs.getString("worker", "")!!) }
+    var place by remember { mutableStateOf(prefs.getString("place", "")!!) }
+    var boxMode by remember { mutableStateOf(prefs.getBoolean("boxMode", true)) }
+    var strict by remember { mutableStateOf(prefs.getBoolean("strict", true)) }
+    var deleting by remember { mutableStateOf<Session?>(null) }
+
+    fun start(goImport: Boolean) {
+        prefs.edit().putString("type", type.name).putString("worker", worker).putString("place", place)
+            .putBoolean("boxMode", boxMode).putBoolean("strict", strict).apply()
+        val s = app.newSession(type, worker, place, boxMode)
+        s.strictFormat = strict
+        app.commit()
+        app.screen = if (goImport) Screen.IMPORT else Screen.SCAN
+    }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = C.ink, unfocusedTextColor = C.ink,
+        focusedBorderColor = C.blue, unfocusedBorderColor = C.border,
+        focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
+    )
+
+    Column(
+        Modifier.fillMaxSize().background(C.ground).verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text("SFM 스캐너", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("새 작업", color = C.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                Modifier.background(Color.White, RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Bluetooth, null, tint = if (app.scannerConnected) C.blue else C.text2, modifier = Modifier.size(14.dp))
+                Text(if (app.scannerConnected) " 스캐너 연결됨" else " 스캐너 연결 안 됨", color = C.text2, fontSize = 12.sp)
+            }
+        }
+
+        Card {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("작업 종류", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                WorkType.entries.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { t ->
+                            val on = t == type
+                            Text(
+                                t.label,
+                                color = if (on) C.blue else Color(0xFF3A414A),
+                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(12.dp))
+                                    .background(if (on) C.blueSoft else Color.White)
+                                    .border(1.5.dp, if (on) C.blue else C.border, RoundedCornerShape(12.dp))
+                                    .clickable { type = t }.padding(top = 12.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Card {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(worker, { worker = it }, label = { Text("작업자") }, singleLine = true, colors = fieldColors,
+                    textStyle = TextStyle(fontSize = 16.sp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(place, { place = it }, label = { Text("장소") }, singleLine = true, colors = fieldColors,
+                    textStyle = TextStyle(fontSize = 16.sp), modifier = Modifier.fillMaxWidth())
+                ToggleRow("박스별로 나눠 찍기", "박스 완료 → 다음 박스", boxMode) { boxMode = it }
+                ToggleRow("EPMA 코드 형식만 받기", "15자리 단품코드가 아니면 무시·경고", strict) { strict = it }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.5f))
+                .border(1.5.dp, Color(0xFFAEB5BE), RoundedCornerShape(18.dp)).clickable { start(goImport = true) }.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.ContentPaste, null, tint = C.blue, modifier = Modifier.size(24.dp))
+            Column(Modifier.padding(start = 12.dp)) {
+                Text("대조 목록 먼저 넣고 시작", color = C.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("엑셀·PDF·붙여넣기 — 나중에 넣어도 됩니다", color = C.text2, fontSize = 12.sp)
+            }
+        }
+
+        BigButton("스캔 시작", Modifier.fillMaxWidth(), icon = Icons.Filled.PhotoCamera, height = 60.dp) { start(goImport = false) }
+
+        val list = app.sessions
+        if (list.isNotEmpty()) {
+            Text("최근 작업", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+            val fmt = SimpleDateFormat("MM/dd HH:mm", Locale.KOREA)
+            list.take(15).forEach { s ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White)
+                        .clickable { app.open(s.id); app.screen = Screen.SCAN }.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${s.type.label} · ${s.place.ifEmpty { "장소 없음" }}", color = C.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("${fmt.format(Date(s.createdAt))} · ${s.worker} · 박스 ${s.boxes.count { s.boxQty(it.no) > 0 }}개 · ${s.totalQty()}개",
+                            color = C.text2, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = { deleting = s }) { Icon(Icons.Filled.Delete, "삭제", tint = C.text2) }
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+
+    deleting?.let { s ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("작업 삭제") },
+            text = { Text("${s.type.label} · ${s.place} (${s.totalQty()}개) 기록을 삭제할까요? 되돌릴 수 없습니다. 필요하면 먼저 엑셀로 내보내세요.") },
+            confirmButton = { TextButton(onClick = { app.deleteSession(s.id); deleting = null }) { Text("삭제", color = C.red) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("취소") } },
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, sub: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = C.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(sub, color = C.text2, fontSize = 12.sp)
+        }
+        Switch(value, onChange)
+    }
+}
