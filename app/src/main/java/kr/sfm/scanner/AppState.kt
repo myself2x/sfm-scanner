@@ -117,6 +117,7 @@ class AppState(context: Context) {
 
     fun open(id: String) {
         session = store.load(id)
+        session?.let { if (it.finished) { it.finished = false; store.save(it) } }
         resetView()
         rev++
     }
@@ -127,6 +128,19 @@ class AppState(context: Context) {
         resetView()
         rev++
     }
+
+    fun finishSession() {
+        val s = session ?: return
+        s.finished = true
+        commit()
+        session = null
+        resetView()
+        screen = Screen.START
+        toast = "작업을 완료했어요. 최근 작업에 \"완료\"로 남습니다."
+    }
+
+    /** 진행 중인(완료하지 않은) 작업 중 가장 최근 것 */
+    val inProgress: Session? get() { rev; return store.list().firstOrNull { !it.finished && it.records.isNotEmpty() } }
 
     fun commit() {
         session?.let { store.save(it) }

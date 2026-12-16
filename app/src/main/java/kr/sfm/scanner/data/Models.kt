@@ -129,12 +129,14 @@ data class Session(
     val expected: MutableList<ExpectedLine> = mutableListOf(),
     var expectedSource: String = "",
     val epma: EpmaFields = EpmaFields(),
+    /** 작업 완료 표시 (완료 전까지는 첫 화면에 "진행 중"으로 보임) */
+    var finished: Boolean = false,
 ) {
     fun toJson() = JSONObject().apply {
         put("v", 1)
         put("id", id); put("type", type.name); put("worker", worker); put("place", place)
         put("createdAt", createdAt); put("boxMode", boxMode); put("strict", strictFormat)
-        put("currentBox", currentBox); put("expectedSource", expectedSource)
+        put("currentBox", currentBox); put("expectedSource", expectedSource); put("finished", finished)
         put("boxes", JSONArray().apply { boxes.forEach { put(it.toJson()) } })
         put("records", JSONArray().apply { records.forEach { put(it.toJson()) } })
         put("expected", JSONArray().apply { expected.forEach { put(it.toJson()) } })
@@ -155,6 +157,7 @@ data class Session(
                 currentBox = o.optInt("currentBox", 1),
                 expectedSource = o.optString("expectedSource"),
                 epma = EpmaFields.fromJson(o.optJSONObject("epma")),
+                finished = o.optBoolean("finished", false),
             )
             o.optJSONArray("boxes")?.let { a -> for (i in 0 until a.length()) s.boxes += Box.fromJson(a.getJSONObject(i)) }
             if (s.boxes.isEmpty()) s.boxes += Box(1)

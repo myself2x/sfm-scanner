@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Text
@@ -126,6 +127,11 @@ fun ExportScreen(app: AppState) {
                     .onFailure { app.toast = "공유하지 못했어요: ${it.message}" }
             }
         }
+        BigButton("작업 완료", Modifier.fillMaxWidth(), bg = C.green, icon = Icons.Filled.CheckCircle) { app.finishSession() }
+        Text(
+            "작업 완료를 누르면 첫 화면의 \"진행 중\"에서 빠지고, 최근 작업 목록에 \"완료\"로 남아요. 나중에 다시 열 수도 있습니다.",
+            color = C.text2, fontSize = 12.sp,
+        )
     }
 }
 

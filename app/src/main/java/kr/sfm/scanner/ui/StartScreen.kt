@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +63,7 @@ fun StartScreen(app: AppState) {
     var strict by remember { mutableStateOf(prefs.getBoolean("strict", true)) }
     var deleting by remember { mutableStateOf<Session?>(null) }
     var resuming by remember { mutableStateOf<Session?>(null) }
+    var askNew by remember { mutableStateOf<Boolean?>(null) } // 진행 중 작업이 있을 때 새 작업 확인 (값 = goImport)
 
     fun start(goImport: Boolean) {
         prefs.edit().putString("type", type.name).putString("worker", worker).putString("place", place)
@@ -70,6 +73,12 @@ fun StartScreen(app: AppState) {
         app.commit()
         app.screen = if (goImport) Screen.IMPORT else Screen.SCAN
     }
+
+    val current = app.inProgress
+    fun requestStart(goImport: Boolean) {
+        if (current != null) askNew = goImport else start(goImport)
+    }
+    fun resume(s: Session) { app.open(s.id); app.screen = Screen.SCAN }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = C.ink, unfocusedTextColor = C.ink,
@@ -84,7 +93,7 @@ fun StartScreen(app: AppState) {
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text("SFM 스캐너 v${kr.sfm.scanner.BuildConfig.VERSION_NAME}", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("새 작업", color = C.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text(if (current != null) "작업" else "새 작업", color = C.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 Modifier.background(Color.White, RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
@@ -93,6 +102,23 @@ fun StartScreen(app: AppState) {
                 Icon(Icons.Filled.Bluetooth, null, tint = if (app.scannerConnected) C.blue else C.text2, modifier = Modifier.size(14.dp))
                 Text(if (app.scannerConnected) " 스캐너 연결됨" else " 스캐너 연결 안 됨", color = C.text2, fontSize = 12.sp)
             }
+        }
+
+        current?.let { cur ->
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.ink).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("진행 중인 작업", color = Color(0xFF19C37D), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("${cur.type.label} · ${cur.place.ifEmpty { "장소 없음" }}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                val boxes = cur.boxes.count { cur.boxQty(it.no) > 0 }
+                Text(
+                    (if (cur.boxMode) "${cur.currentBox}번 박스 진행 중 · 박스 ${boxes}개 · " else "") + "${cur.totalQty()}개 · ${cur.worker}",
+                    color = C.muted, fontSize = 13.sp,
+                )
+                BigButton("이어서 하기", Modifier.fillMaxWidth(), bg = C.blue, icon = Icons.Filled.PlayArrow) { resume(cur) }
+            }
+            Text("새 작업", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
         }
 
         Card {
@@ -131,7 +157,7 @@ fun StartScreen(app: AppState) {
 
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.5f))
-                .border(1.5.dp, Color(0xFFAEB5BE), RoundedCornerShape(18.dp)).clickable { start(goImport = true) }.padding(14.dp),
+                .border(1.5.dp, Color(0xFFAEB5BE), RoundedCornerShape(18.dp)).clickable { requestStart(goImport = true) }.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Filled.ContentPaste, null, tint = C.blue, modifier = Modifier.size(24.dp))
@@ -141,11 +167,12 @@ fun StartScreen(app: AppState) {
             }
         }
 
-        BigButton("스캔 시작", Modifier.fillMaxWidth(), icon = Icons.Filled.PhotoCamera, height = 60.dp) { start(goImport = false) }
+        BigButton("새 작업 시작", Modifier.fillMaxWidth(), icon = Icons.Filled.PhotoCamera, height = 60.dp) { requestStart(goImport = false) }
 
-        val list = app.sessions
+        // 아무것도 찍지 않은 빈 작업은 목록에서 숨김
+        val list = app.sessions.filter { it.records.isNotEmpty() || it.expected.isNotEmpty() }
         if (list.isNotEmpty()) {
-            Text("최근 작업", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+            Text("최근 작업 (작업별 · 박스 여러 개 포함)", color = C.text2, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
             val fmt = SimpleDateFormat("MM/dd HH:mm", Locale.KOREA)
             list.take(15).forEach { s ->
                 Row(
@@ -153,10 +180,20 @@ fun StartScreen(app: AppState) {
                         .clickable { resuming = s }.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${s.type.label} · ${s.place.ifEmpty { "장소 없음" }}", color = C.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("${fmt.format(Date(s.createdAt))} · ${s.worker} · 박스 ${s.boxes.count { s.boxQty(it.no) > 0 }}개 · ${s.totalQty()}개",
-                            color = C.text2, fontSize = 12.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${s.type.label} · ${s.place.ifEmpty { "장소 없음" }}", color = C.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.width(6.dp))
+                            if (s.finished) Chip("완료", C.greenSoft, C.greenText) else Chip("진행 중", C.blueSoft, C.blue)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (s.boxMode) {
+                                Chip("박스 ${s.boxes.count { s.boxQty(it.no) > 0 }}개", C.ink, Color.White)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text("${s.totalQty()}개 · ${fmt.format(Date(s.createdAt))} · ${s.worker}", color = C.text2, fontSize = 12.sp)
+                        }
                     }
                     TextButton(onClick = { deleting = s }) { Icon(Icons.Filled.Delete, "삭제", tint = C.text2) }
                 }
@@ -168,10 +205,28 @@ fun StartScreen(app: AppState) {
     resuming?.let { s ->
         AlertDialog(
             onDismissRequest = { resuming = null },
-            title = { Text("이 작업을 이어서 할까요?") },
-            text = { Text("${s.type.label} · ${s.place.ifEmpty { "장소 없음" }} · ${s.worker}\n지금까지 ${s.totalQty()}개 기록. 새 기록은 이 작업에 더해집니다.") },
-            confirmButton = { TextButton(onClick = { app.open(s.id); app.screen = Screen.SCAN; resuming = null }) { Text("이어서 하기") } },
+            title = { Text(if (s.finished) "완료된 작업을 다시 열까요?" else "이 작업을 이어서 할까요?") },
+            text = { Text("${s.type.label} · ${s.place.ifEmpty { "장소 없음" }} · ${s.worker}\n지금까지 ${s.totalQty()}개 기록. 새 기록은 이 작업에 더해집니다." + if (s.finished) "\n다시 열면 \"진행 중\"으로 바뀝니다." else "") },
+            confirmButton = { TextButton(onClick = { resume(s); resuming = null }) { Text("이어서 하기") } },
             dismissButton = { TextButton(onClick = { resuming = null }) { Text("취소") } },
+        )
+    }
+
+    askNew?.let { goImport ->
+        val cur = current
+        AlertDialog(
+            onDismissRequest = { askNew = null },
+            title = { Text("진행 중인 작업이 있어요") },
+            text = {
+                Text(
+                    "${cur?.type?.label} · ${cur?.place} (${cur?.totalQty()}개)\n" +
+                        "이어서 하면 그 작업의 다음 박스에 기록되고, 새로 시작하면 1번 박스부터 새 작업이 만들어집니다. 기존 작업은 그대로 남아요."
+                )
+            },
+            confirmButton = { TextButton(onClick = { askNew = null; start(goImport) }) { Text("새로 시작") } },
+            dismissButton = {
+                TextButton(onClick = { askNew = null; cur?.let { resume(it) } }) { Text("이어서 하기") }
+            },
         )
     }
 
