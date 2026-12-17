@@ -36,16 +36,16 @@ object Handwriting {
     /**
      * 자리별로 올 수 있는 글자 (자판에 먼저 보이는 글자).
      * 1~2 브랜드, 3 연도, 4 시즌(0·1·2), 5 성별(M·F), 6 숫자, 7~9 숫자·영문,
-     * 10 숫자, 11 컬러 영문, 12~13 숫자, 14~15 사이즈(숫자, FR 같은 영문도 있음)
+     * 10 숫자, 11 컬러 영문, 12 영문·숫자, 13 숫자, 14~15 사이즈(숫자, FR 같은 영문도 있음)
      */
     val PREFERRED: List<String> = listOf(
         ALNUM, ALNUM, ALNUM, "012", "MF",
         DIGITS, ALNUM, ALNUM, ALNUM, DIGITS,
-        LETTERS, DIGITS, DIGITS, ALNUM, ALNUM,
+        LETTERS, ALNUM, DIGITS, ALNUM, ALNUM,
     )
 
     /** 숫자가 대부분인 자리: 숫자·영문 둘 다 가능하지만 애매하면 숫자 쪽으로 */
-    private val MOSTLY_DIGIT = setOf(6, 13, 14)
+    private val MOSTLY_DIGIT = setOf(6, 11, 13, 14)
 
     /** 모양이 비슷해 서로 헷갈리는 글자 */
     private val LOOKALIKE: Map<Char, String> = mapOf(
