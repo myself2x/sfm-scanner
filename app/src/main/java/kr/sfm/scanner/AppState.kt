@@ -23,7 +23,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-enum class Screen { START, SCAN, BOXES, RECORDS, IMPORT, EXPORT }
+enum class Screen { START, SCAN, BOXES, RECORDS, IMPORT, EXPORT, DATA }
+
+/** 다른 앱에서 공유받은 파일·글 (어디에 넣을지 고르기 전) */
+data class SharedItem(val uri: android.net.Uri?, val text: String?)
 
 /** 방금 기록된 결과 (스캔 화면의 큰 코드 패널) */
 data class LastEvent(val recordId: Long?, val code: String, val verdict: Verdict, val at: Long)
@@ -40,6 +43,24 @@ data class EntryDraft(
 
 class AppState(context: Context) {
     private val store = SessionStore(context)
+    /** 상품 코드 목록 (데이터 메뉴, 앱 전체 공용) */
+    val products = kr.sfm.scanner.data.ProductCodes(context)
+    /** 상품 코드 목록이 바뀔 때마다 올려 화면을 다시 그림 */
+    var productsRev by mutableIntStateOf(0)
+
+    // ---------- 손글씨 모드 ----------
+    var handMode by mutableStateOf(false)
+    /** 사진 찍기 요청 (숫자가 바뀌면 카메라가 한 장 찍음) */
+    var handShotTick by mutableIntStateOf(0)
+    var handBusy by mutableStateOf(false)
+    var handResult by mutableStateOf<kr.sfm.scanner.domain.Handwriting.Result?>(null)
+
+    // ---------- 공유받은 파일 ----------
+    var pendingShare by mutableStateOf<SharedItem?>(null)
+    /** 데이터 메뉴로 넘길 파일·글 */
+    var dataImport by mutableStateOf<SharedItem?>(null)
+    /** 데이터 메뉴에서 돌아갈 화면 */
+    var dataBack by mutableStateOf(Screen.START)
     val feedback = Feedback(context)
 
     var screen by mutableStateOf(Screen.START)
@@ -99,16 +120,19 @@ class AppState(context: Context) {
         ocrBusy = false
         ocrFailed = false
         recordsBox = null
+        handMode = false
+        handBusy = false
+        handResult = null
         dupCode = null
         trackerResetTick++
     }
 
     // ---------- 작업 ----------
 
-    fun newSession(type: WorkType, worker: String, place: String, boxMode: Boolean): Session {
+    fun newSession(type: WorkType, worker: String, boxMode: Boolean): Session {
         val s = Session(
             id = UUID.randomUUID().toString().take(8),
-            type = type, worker = worker.trim(), place = place.trim(),
+            type = type, worker = worker.trim(), place = "",
             createdAt = System.currentTimeMillis(), boxMode = boxMode,
         )
         s.epma.outType = type.epmaOutType
@@ -300,5 +324,38 @@ class AppState(context: Context) {
     fun rematch() {
         session?.let { Compare.autoMatch(it) }
         commit()
+    }
+
+    // ---------- 손글씨 ----------
+
+    /** 사진에서 읽은 글자로 15자리 코드를 정함 */
+    fun resolveHandwriting(glyphs: List<kr.sfm.scanner.domain.Handwriting.Glyph>) {
+        val s = session
+        val expected = s?.expected?.map { it.code }?.distinct().orEmpty()
+        handResult = kr.sfm.scanner.domain.Handwriting.resolve(glyphs, expected, products.codes())
+        handBusy = false
+    }
+
+    fun confirmHandwriting(code: String) {
+        handResult = null
+        record(code, InputMethod.HANDWRITING)
+    }
+
+    // ---------- 데이터 메뉴 ----------
+
+    /** 데이터 메뉴를 열자마자 파일 고르기 (목록이 비었을 때) */
+    var dataAutoPick by mutableStateOf(false)
+
+    fun openData(from: Screen, item: SharedItem? = null, autoPick: Boolean = false) {
+        dataBack = from
+        dataImport = item
+        dataAutoPick = autoPick && item == null
+        screen = Screen.DATA
+    }
+
+    fun saveProducts(codes: List<String>, source: String) {
+        products.replace(codes, source)
+        productsRev++
+        toast = "상품 코드 목록 저장: ${codes.size}건"
     }
 }

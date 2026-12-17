@@ -43,7 +43,7 @@ fun ExportScreen(app: AppState) {
         Modifier.fillMaxSize().background(C.ground).verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        LightHeader("엑셀 내보내기", "${s.type.label} · ${s.worker} · ${s.place}", onBack = { app.screen = Screen.BOXES })
+        LightHeader("엑셀 내보내기", "${s.label} · ${s.worker}", onBack = { app.screen = Screen.BOXES })
 
         if (s.expected.isNotEmpty()) {
             val lines = Compare.overall(s)

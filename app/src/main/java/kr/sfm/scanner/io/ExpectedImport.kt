@@ -32,40 +32,68 @@ data class ImportResult(
 object ExpectedImport {
 
     fun fromUri(context: Context, uri: Uri): ImportResult {
+        val (name, kind, rows) = readRows(context, uri)
+        return fromRows(rows, name, kind)
+    }
+
+    /** 파일을 표(줄·칸)로 읽음: 엑셀·PDF·CSV/글자 */
+    fun readRows(context: Context, uri: Uri): Triple<String, String, List<List<String>>> {
         val name = displayName(context, uri) ?: "파일"
         val mime = context.contentResolver.getType(uri).orEmpty()
         val lower = name.lowercase()
         return when {
-            mime == "application/pdf" || lower.endsWith(".pdf") -> fromPdf(context, uri, name)
+            mime == "application/pdf" || lower.endsWith(".pdf") -> {
+                PDFBoxResourceLoader.init(context.applicationContext)
+                val text = context.contentResolver.openInputStream(uri)!!.use { input ->
+                    PDDocument.load(input).use { doc -> PDFTextStripper().apply { sortByPosition = true }.getText(doc) }
+                }
+                Triple(name, "PDF", text.lines().map { it.trim().split(Regex("\\s+")) })
+            }
             mime.contains("spreadsheetml") || lower.endsWith(".xlsx") -> {
                 val rows = context.contentResolver.openInputStream(uri)!!.use { XlsxReader.read(it) }
-                fromRows(rows, name, "엑셀")
+                Triple(name, "엑셀", rows)
             }
             else -> {
                 val text = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
-                fromText(text, name)
+                Triple(name, "붙여넣기", textRows(text))
             }
         }
     }
 
-    fun fromText(text: String, source: String = "붙여넣기"): ImportResult {
-        val rows = text.lines().map { line ->
-            when {
-                line.contains('\t') -> line.split('\t')
-                line.contains(',') -> line.split(',')
-                else -> line.trim().split(Regex("\\s+"))
-            }.map { it.trim() }
-        }
-        return fromRows(rows, source, "붙여넣기")
+    fun textRows(text: String): List<List<String>> = text.lines().map { line ->
+        when {
+            line.contains('\t') -> line.split('\t')
+            line.contains(',') -> line.split(',')
+            else -> line.trim().split(Regex("\\s+"))
+        }.map { it.trim() }
     }
 
-    private fun fromPdf(context: Context, uri: Uri, name: String): ImportResult {
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val text = context.contentResolver.openInputStream(uri)!!.use { input ->
-            PDDocument.load(input).use { doc -> PDFTextStripper().apply { sortByPosition = true }.getText(doc) }
+    fun fromText(text: String, source: String = "붙여넣기"): ImportResult = fromRows(textRows(text), source, "붙여넣기")
+
+    /** 상품 코드 목록용: 수량 없이 코드만 뽑음 (코드, 형식 오류) */
+    fun codesOnly(rows: List<List<String>>): Pair<List<String>, List<String>> {
+        var codeCol = -1
+        var start = 0
+        for ((i, r) in rows.take(10).withIndex()) {
+            val norm = r.map { it.replace(" ", "").uppercase() }
+            val c = norm.indexOfFirst { h -> CODE_HEADERS.any { it.uppercase() == h } }
+            if (c >= 0) { codeCol = c; start = i + 1; break }
         }
-        val rows = text.lines().map { it.trim().split(Regex("\\s+")) }
-        return fromRows(rows, name, "PDF")
+        val codes = LinkedHashSet<String>()
+        val bad = LinkedHashSet<String>()
+        for (r in rows.drop(start)) {
+            val cells = if (codeCol >= 0) listOfNotNull(r.getOrNull(codeCol)) else r
+            for (cell in cells) {
+                val code = EpmaCode.normalize(cell)
+                if (code.isEmpty()) continue
+                when {
+                    EpmaCode.isValid(code) -> codes += code
+                    codeCol >= 0 && code.length >= 10 -> bad += code
+                    codeCol < 0 && code.length == EpmaCode.LENGTH && EpmaCode.LOOSE.matches(code) -> bad += code
+                }
+            }
+        }
+        return codes.toList() to bad.toList()
     }
 
     private val CODE_HEADERS = listOf("단품코드", "단품/MAKER코드", "제품코드", "바코드", "코드")

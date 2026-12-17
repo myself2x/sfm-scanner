@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -40,6 +41,9 @@ import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Warning
@@ -77,6 +81,7 @@ import kr.sfm.scanner.domain.Compare
 import kr.sfm.scanner.domain.EpmaCode
 import kr.sfm.scanner.domain.Verdict
 import kr.sfm.scanner.scan.BarcodeAnalyzer
+import kr.sfm.scanner.scan.HandOcr
 import java.util.concurrent.Executors
 
 @Composable
@@ -97,7 +102,7 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
                 ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", tint = Color.White) }
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     Text(
-                        "${s.type.label} · ${s.place.ifEmpty { "장소 없음" }}", color = Color.White, fontSize = 14.sp,
+                        s.label, color = Color.White, fontSize = 14.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1,
                     )
                     Text(
@@ -140,7 +145,11 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
             }
         }
 
+        // ---------- 인식 방식: 바코드·인쇄 글자(실시간) / 손글씨(사진) ----------
+        if (!app.pocketMode) ModeTabs(app)
+
         // ---------- 카메라 또는 주머니 모드 ----------
+        val camH = if (app.handMode && app.handResult != null) 170.dp else 280.dp
         if (app.pocketMode) {
             Box(
                 Modifier.fillMaxWidth().height(120.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp)).background(C.panel)
@@ -157,11 +166,12 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
                 contentAlignment = Alignment.Center,
             ) { Text("카메라 권한이 필요합니다\n눌러서 허용", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
         } else {
-            CameraBox(app, Modifier.fillMaxWidth().height(280.dp).padding(horizontal = 16.dp))
+            CameraBox(app, Modifier.fillMaxWidth().height(camH).padding(horizontal = 16.dp))
         }
 
-        // ---------- 확정 패널 ----------
-        ResultPanel(app)
+        // ---------- 확정 패널 (손글씨 결과가 있으면 그것을 보여줌) ----------
+        val hr = app.handResult
+        if (app.handMode && hr != null) HandPanel(app, hr) else ResultPanel(app)
 
         // ---------- 최근 기록 ----------
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -209,7 +219,7 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
                 app.paused = !app.paused
             }
             ToolButton(Icons.Filled.Keyboard, "직접 입력") { app.entry = EntryDraft(EntryDraft.Mode.NEW) }
-            ToolButton(Icons.Filled.TextFields, if (app.ocrBusy) "읽는 중" else "글자 읽기") {
+            if (!app.handMode) ToolButton(Icons.Filled.TextFields, if (app.ocrBusy) "읽는 중" else "글자 읽기") {
                 if (cameraGranted && !app.ocrBusy) {
                     app.pocketMode = false // 주머니 모드면 카메라를 다시 켜고 읽음
                     app.ocrFailed = false
@@ -292,7 +302,12 @@ private fun ResultPanel(app: AppState) {
         }
         if (ev == null) {
             Text(
-                if (app.paused) "일시정지 중" else "바코드를 화면 가운데에 비춰 주세요",
+                when {
+                    app.handMode && app.handBusy -> "손글씨 읽는 중…"
+                    app.handMode -> "손글씨 코드를 흰 상자에 맞추고 찍어 주세요"
+                    app.paused -> "일시정지 중"
+                    else -> "바코드를 화면 가운데에 비춰 주세요"
+                },
                 color = C.muted, fontSize = 15.sp, modifier = Modifier.padding(vertical = 14.dp),
             )
             return@Column
@@ -365,6 +380,17 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
         )
     }
     val previewView = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val handOcr = remember { HandOcr() }
+    val imageCapture = remember {
+        ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy(Size(2560, 1920), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                    .build()
+            ).build()
+    }
 
     DisposableEffect(lifecycleOwner) {
         val future = ProcessCameraProvider.getInstance(ctx)
@@ -384,24 +410,50 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
             analysis.setAnalyzer(executor, analyzer)
             runCatching {
                 provider.unbindAll()
-                camera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                camera = runCatching {
+                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis, imageCapture)
+                }.getOrElse {
+                    // 사진 찍기를 함께 못 쓰는 폰: 바코드 인식만
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                }
             }
         }, ContextCompat.getMainExecutor(ctx))
         onDispose {
             runCatching { ProcessCameraProvider.getInstance(ctx).get().unbindAll() }
             analyzer.close()
+            handOcr.close()
             executor.shutdown()
             app.detection = null
         }
     }
 
     LaunchedEffect(app.torchOn, camera) { camera?.cameraControl?.enableTorch(app.torchOn) }
-    LaunchedEffect(app.paused, app.entry) { analyzer.paused = app.paused || app.entry != null }
+    LaunchedEffect(app.paused, app.entry, app.handMode) { analyzer.paused = app.paused || app.entry != null || app.handMode }
     LaunchedEffect(app.ocrBusy) { if (app.ocrBusy) analyzer.startOcr() }
     LaunchedEffect(Unit) {
         analyzer.preferCode = { code -> app.session?.expected?.any { it.code == code } == true }
     }
     LaunchedEffect(app.trackerResetTick) { analyzer.tracker.reset() }
+    LaunchedEffect(app.handShotTick) {
+        if (app.handShotTick == 0 || !app.handMode) return@LaunchedEffect
+        app.handBusy = true
+        app.handResult = null
+        handOcr.shoot(
+            ctx, imageCapture, analyzer.viewW, analyzer.viewH,
+            onDone = { glyphs ->
+                if (glyphs.isEmpty()) {
+                    app.handBusy = false
+                    app.feedback.warn("글자를 찾지 못했어요")
+                    app.toast = "글자를 찾지 못했어요. 상자에 코드만 들어오게 다시 찍어 주세요."
+                } else {
+                    app.resolveHandwriting(glyphs)
+                    app.feedback.ok()
+                }
+            },
+            onError = { msg -> app.handBusy = false; app.toast = msg },
+        )
+    }
 
     BoxWithConstraints(modifier.clip(RoundedCornerShape(20.dp)).background(Color.Black)) {
         AndroidView({ previewView }, Modifier.fillMaxSize())
@@ -409,7 +461,18 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
         Canvas(Modifier.fillMaxSize()) {
             analyzer.viewW = size.width.toInt()
             analyzer.viewH = size.height.toInt()
-            if (app.ocrBusy) {
+            if (app.handMode) {
+                // 손글씨 가이드 상자: 이 안의 글자만 읽음
+                val gw = size.width * HandOcr.GUIDE_W
+                val gh = size.height * HandOcr.GUIDE_H
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset((size.width - gw) / 2f, (size.height - gh) / 2f),
+                    size = androidx.compose.ui.geometry.Size(gw, gh),
+                    cornerRadius = CornerRadius(16f, 16f),
+                    style = Stroke(width = 5f),
+                )
+            } else if (app.ocrBusy) {
                 // 글자 읽기 가이드 상자: 이 안의 글자만 읽음
                 val gw = size.width * 0.9f
                 val gh = size.height * 0.5f
@@ -438,7 +501,20 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
                 )
             }
         }
-        Text(
+        if (app.handMode) {
+            if (app.handResult == null) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).size(64.dp).clip(RoundedCornerShape(32.dp))
+                        .background(Color.White.copy(alpha = if (app.handBusy) 0.4f else 1f))
+                        .border(4.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(32.dp))
+                        .clickable(enabled = !app.handBusy) { app.handShotTick++ },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (app.handBusy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp), color = C.ink, strokeWidth = 3.dp)
+                    else Icon(Icons.Filled.PhotoCamera, "찍기", tint = C.ink, modifier = Modifier.size(28.dp))
+                }
+            }
+        } else Text(
             if (app.cameraAutoRecord) "카메라 자동 인식 켜짐" else "카메라 자동 인식 꺼짐",
             color = if (app.cameraAutoRecord) Color(0xFF19C37D) else C.muted,
             fontSize = 12.sp, fontWeight = FontWeight.Bold,
@@ -450,6 +526,37 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
             if (app.torchOn) Badge("손전등 켜짐", C.yellow)
             if (app.paused) Badge("일시정지", Color.White)
             if (app.ocrBusy) Badge("상자 안에 코드 글자를 맞춰 주세요", Color.White)
+            if (app.handMode && app.handResult == null && !app.handBusy) Badge("손글씨 코드만 상자에 들어오게", Color.White)
+        }
+    }
+}
+
+/** 인식 방식 탭: 바코드·인쇄 글자(실시간) / 손글씨(사진 한 장) */
+@Composable
+private fun ModeTabs(app: AppState) {
+    Row(
+        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(C.panel).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(false to "바코드·인쇄 글자", true to "손글씨 (사진)").forEach { (hand, label) ->
+            val on = app.handMode == hand
+            Row(
+                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(9.dp)).background(if (on) Color.White else Color.Transparent)
+                    .clickable {
+                        if (app.handMode != hand) {
+                            app.handMode = hand
+                            app.handResult = null
+                            app.handBusy = false
+                            app.ocrBusy = false
+                            app.ocrFailed = false
+                        }
+                    },
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(if (hand) Icons.Filled.Draw else Icons.Filled.QrCodeScanner, null, tint = if (on) C.ink else C.muted, modifier = Modifier.size(16.dp))
+                Text(" $label", color = if (on) C.ink else C.muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

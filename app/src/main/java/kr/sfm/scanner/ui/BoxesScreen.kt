@@ -59,7 +59,7 @@ fun BoxesScreen(app: AppState) {
     Column(Modifier.fillMaxSize().background(C.ground).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LightHeader(
             if (s.boxMode) "박스 ${used.size}개 · ${s.totalQty()}개" else "기록 ${s.totalQty()}개",
-            "${s.type.label} · ${s.place}",
+            s.label,
             onBack = { app.screen = Screen.SCAN },
         )
 

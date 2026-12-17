@@ -15,6 +15,7 @@ enum class InputMethod(val label: String) {
     SCANNER("블루투스"),
     OCR("글자 읽기"),
     MANUAL("직접 입력"),
+    HANDWRITING("손글씨"),
 }
 
 enum class SlipSource { NONE, AUTO, CHECK, MANUAL }
@@ -132,6 +133,11 @@ data class Session(
     /** 작업 완료 표시 (완료 전까지는 첫 화면에 "진행 중"으로 보임) */
     var finished: Boolean = false,
 ) {
+    /** 목록·제목에 보이는 이름: 예전 작업은 장소, 새 작업(v1.05~)은 시작 시각 */
+    val label: String get() = "${type.label} · " + place.ifEmpty {
+        java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.KOREA).format(java.util.Date(createdAt))
+    }
+
     fun toJson() = JSONObject().apply {
         put("v", 1)
         put("id", id); put("type", type.name); put("worker", worker); put("place", place)

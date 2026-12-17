@@ -28,7 +28,14 @@ import androidx.core.content.ContextCompat
 import kr.sfm.scanner.data.InputMethod
 import kr.sfm.scanner.data.WorkType
 import kr.sfm.scanner.scan.ScannerInput
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
 import kr.sfm.scanner.ui.BoxesScreen
+import kr.sfm.scanner.ui.DataScreen
 import kr.sfm.scanner.ui.EntrySheet
 import kr.sfm.scanner.ui.ExportScreen
 import kr.sfm.scanner.ui.ImportScreen
@@ -75,7 +82,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                    val screen = if (app.session == null) Screen.START else app.screen
+                    val screen = if (app.session == null && app.screen != Screen.DATA) Screen.START else app.screen
                     when (screen) {
                         Screen.START -> StartScreen(app)
                         Screen.SCAN -> ScanScreen(app, cameraGranted) { permission.launch(Manifest.permission.CAMERA) }
@@ -83,8 +90,28 @@ class MainActivity : ComponentActivity() {
                         Screen.RECORDS -> RecordsScreen(app)
                         Screen.IMPORT -> ImportScreen(app)
                         Screen.EXPORT -> ExportScreen(app)
+                        Screen.DATA -> DataScreen(app)
                     }
                     app.entry?.let { EntrySheet(app, it) }
+                    app.pendingShare?.let { item ->
+                        AlertDialog(
+                            onDismissRequest = { app.pendingShare = null },
+                            title = { Text("받은 파일을 어디에 넣을까요?") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = {
+                                        app.pendingShare = null
+                                        app.openData(if (app.session == null) Screen.START else app.screen, item)
+                                    }) { Text("상품 코드 목록으로 저장 (데이터 · 앱 전체)") }
+                                    TextButton(onClick = { app.pendingShare = null; shareToExpected(item) }) {
+                                        Text("지금 작업의 대조 목록으로 넣기")
+                                    }
+                                }
+                            },
+                            confirmButton = {},
+                            dismissButton = { TextButton(onClick = { app.pendingShare = null }) { Text("취소") } },
+                        )
+                    }
                 }
             }
         }
@@ -95,7 +122,7 @@ class MainActivity : ComponentActivity() {
         handleShare(intent)
     }
 
-    /** 카톡·메일·파일 앱에서 공유로 받은 대조 목록 */
+    /** 카톡·메일·파일 앱에서 공유로 받은 파일·글: 어디에 넣을지 먼저 물어봄 */
     private fun handleShare(intent: Intent?) {
         intent ?: return
         val uri: Uri? = when (intent.action) {
@@ -105,14 +132,19 @@ class MainActivity : ComponentActivity() {
         }
         val text = if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
         if (uri == null && text.isNullOrBlank()) return
+        app.pendingShare = SharedItem(uri, text)
+    }
+
+    /** 공유받은 것을 지금 작업의 대조 목록으로 */
+    private fun shareToExpected(item: SharedItem) {
         if (app.session == null) {
             val prefs = getSharedPreferences("start", Context.MODE_PRIVATE)
-            app.newSession(WorkType.OUTBOUND, prefs.getString("worker", "").orEmpty(), prefs.getString("place", "").orEmpty(), true)
+            app.newSession(WorkType.OUTBOUND, prefs.getString("worker", "").orEmpty(), true)
         }
-        if (uri != null) {
-            app.pendingImportUri = uri
-        } else if (text != null) {
-            val r = kr.sfm.scanner.io.ExpectedImport.fromText(text, "공유받은 글")
+        if (item.uri != null) {
+            app.pendingImportUri = item.uri
+        } else if (item.text != null) {
+            val r = kr.sfm.scanner.io.ExpectedImport.fromText(item.text, "공유받은 글")
             if (r.lines.isNotEmpty()) { app.setExpected(r.lines, r.source); app.toast = "대조 목록 저장: ${r.kinds}종 · ${r.total}개" }
         }
         app.screen = Screen.IMPORT

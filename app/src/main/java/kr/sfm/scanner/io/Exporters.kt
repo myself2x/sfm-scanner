@@ -37,7 +37,7 @@ object ResearchExporter : SessionExporter {
     override val title = "조사용 엑셀"
 
     override fun fileName(s: Session) =
-        "${safe(s.type.label)}_${safe(s.worker).ifEmpty { "작업자" }}_${safe(s.place).ifEmpty { "장소" }}_${dayFmt.format(Date(s.createdAt))}.xlsx"
+        "${safe(s.type.label)}_${safe(s.worker).ifEmpty { "작업자" }}_${dayFmt.format(Date(s.createdAt))}.xlsx"
 
     override fun build(s: Session): ByteArray {
         val w = XlsxWriter()
@@ -45,16 +45,16 @@ object ResearchExporter : SessionExporter {
 
         w.sheet(
             "박스별 상세",
-            listOf("박스", "전표번호", "제품코드", "브랜드", "사이즈", "수량", "입력방식", "수정 전 코드", "사유", "시각", "작업자", "장소"),
+            listOf("박스", "전표번호", "제품코드", "브랜드", "사이즈", "수량", "입력방식", "수정 전 코드", "사유", "시각", "작업자"),
             s.records.sortedWith(compareBy({ it.boxNo }, { it.time })).map { r ->
                 listOf(
                     r.boxNo, slipOf[r.boxNo].orEmpty(), r.code, r.code.take(2),
                     if (r.code.length == EpmaCode.LENGTH) r.code.takeLast(2) else "",
                     r.qty, if (r.editedFrom != null) "${r.method.label}→수정" else r.method.label,
-                    r.editedFrom.orEmpty(), r.reason.orEmpty(), timeFmt.format(Date(r.time)), s.worker, s.place,
+                    r.editedFrom.orEmpty(), r.reason.orEmpty(), timeFmt.format(Date(r.time)), s.worker,
                 )
             },
-            listOf(6, 14, 20, 8, 8, 6, 14, 20, 16, 20, 10, 14),
+            listOf(6, 14, 20, 8, 8, 6, 14, 20, 16, 20, 10),
         )
 
         w.sheet(
