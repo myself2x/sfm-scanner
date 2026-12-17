@@ -81,7 +81,20 @@ class BarcodeAnalyzer(
     val tracker = StabilityTracker()
 
     @Volatile var paused = false
-    @Volatile var ocrRequested = false
+
+    // ---------- 글자 읽기 ----------
+    /** 화면(미리보기) 크기: 글자 읽기 가이드 상자를 이미지 좌표로 옮길 때 사용 */
+    @Volatile var viewW = 0
+    @Volatile var viewH = 0
+    /** 대조 목록에 있는 코드인지 (후보가 여럿이면 우선) */
+    @Volatile var preferCode: (String) -> Boolean = { false }
+    @Volatile private var ocrStartRequested = false
+    @Volatile private var ocrActive = false
+    private var ocrStart = 0L
+    private val ocrCounts = mutableMapOf<String, Int>()
+
+    /** 글자 읽기 시작: 약 2.5초 동안 여러 장면을 읽고, 같은 코드가 2번 이상 나오면 확정 */
+    fun startOcr() { ocrStartRequested = true }
 
     @androidx.annotation.OptIn(ExperimentalGetImage::class)
     override fun analyze(proxy: ImageProxy) {
@@ -92,12 +105,40 @@ class BarcodeAnalyzer(
         val uprightW = if (rotation % 180 == 0) proxy.width else proxy.height
         val uprightH = if (rotation % 180 == 0) proxy.height else proxy.width
 
-        if (ocrRequested) {
-            ocrRequested = false
+        if (ocrStartRequested) {
+            ocrStartRequested = false
+            synchronized(ocrCounts) { ocrCounts.clear() }
+            ocrStart = SystemClock.elapsedRealtime()
+            ocrActive = true
+        }
+        if (ocrActive) {
+            if (SystemClock.elapsedRealtime() - ocrStart > OCR_TIMEOUT_MS) {
+                ocrActive = false
+                main.post { onOcr(null) }
+                proxy.close()
+                return
+            }
+            val region = guideRegion(uprightW, uprightH)
             textRecognizer.process(image)
-                .addOnSuccessListener { t -> main.post { onOcr(EpmaCode.findInText(t.text)) } }
-                .addOnFailureListener { main.post { onOcr(null) } }
+                .addOnSuccessListener { t ->
+                    if (!ocrActive) return@addOnSuccessListener
+                    var found: String? = null
+                    synchronized(ocrCounts) {
+                        for (block in t.textBlocks) for (line in block.lines) {
+                            val b = line.boundingBox ?: continue
+                            if (!region.contains(b.centerX(), b.centerY())) continue
+                            EpmaCode.validCandidates(line.text).forEach { c -> ocrCounts[c] = (ocrCounts[c] ?: 0) + 1 }
+                        }
+                        val sure = ocrCounts.filter { it.value >= 2 }
+                        found = sure.keys.firstOrNull { preferCode(it) } ?: sure.maxByOrNull { it.value }?.key
+                    }
+                    found?.let { code ->
+                        ocrActive = false
+                        main.post { onOcr(code) }
+                    }
+                }
                 .addOnCompleteListener { proxy.close() }
+            main.post { onDetection(null) }
             return
         }
 
@@ -130,6 +171,23 @@ class BarcodeAnalyzer(
                 }
             }
             .addOnCompleteListener { proxy.close() }
+    }
+
+    /** 화면 가운데 가이드 상자(보이는 영역의 가로 90% × 세로 50%)를 이미지 좌표로 */
+    private fun guideRegion(iw: Int, ih: Int): Rect {
+        val vw = viewW
+        val vh = viewH
+        if (vw <= 0 || vh <= 0) return Rect(0, ih / 4, iw, ih * 3 / 4)
+        val scale = maxOf(vw.toFloat() / iw, vh.toFloat() / ih)
+        val visW = vw / scale
+        val visH = vh / scale
+        val cx = iw / 2f
+        val cy = ih / 2f
+        return Rect((cx - visW * 0.45f).toInt(), (cy - visH * 0.25f).toInt(), (cx + visW * 0.45f).toInt(), (cy + visH * 0.25f).toInt())
+    }
+
+    companion object {
+        const val OCR_TIMEOUT_MS = 2500L
     }
 
     fun close() {

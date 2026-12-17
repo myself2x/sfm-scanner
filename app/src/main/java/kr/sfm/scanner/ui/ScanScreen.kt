@@ -210,8 +210,9 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
             }
             ToolButton(Icons.Filled.Keyboard, "직접 입력") { app.entry = EntryDraft(EntryDraft.Mode.NEW) }
             ToolButton(Icons.Filled.TextFields, if (app.ocrBusy) "읽는 중" else "글자 읽기") {
-                if (cameraGranted) {
+                if (cameraGranted && !app.ocrBusy) {
                     app.pocketMode = false // 주머니 모드면 카메라를 다시 켜고 읽음
+                    app.ocrFailed = false
                     app.ocrBusy = true
                 }
             }
@@ -249,7 +250,7 @@ fun ScanScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit)
 private fun ResultPanel(app: AppState) {
     val s = app.session ?: return
     val ev = app.lastEvent
-    val (bg, border) = when (ev?.verdict) {
+    val (bg, border) = if (app.ocrFailed) Color(0xFF3A2E10) to C.amber else when (ev?.verdict) {
         null -> C.panel to C.line
         Verdict.OK -> C.panel to C.green
         Verdict.OVER -> Color(0xFF3A2E10) to C.amber
@@ -260,6 +261,20 @@ private fun ResultPanel(app: AppState) {
             .background(bg).border(2.dp, border, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (app.ocrFailed) {
+            Text("코드를 찾지 못했어요", color = C.amber, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("코드 글자를 화면 가운데 상자에 맞추고 다시 읽거나, 직접 입력해 주세요.", color = C.muted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BigButton("다시 읽기", Modifier.weight(1f), bg = C.blue, height = 48.dp) {
+                    app.ocrFailed = false; app.ocrBusy = true
+                }
+                BigButton("직접 입력", Modifier.weight(1f), bg = C.ctrl, height = 48.dp) {
+                    app.ocrFailed = false
+                    app.entry = EntryDraft(EntryDraft.Mode.NEW, "", 1, InputMethod.MANUAL)
+                }
+            }
+            return@Column
+        }
         val del = app.lastDeleted
         if (ev == null && del != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -339,8 +354,13 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
             onConfirmed = { code -> if (app.entry == null && app.cameraAutoRecord) app.record(code, InputMethod.CAMERA) },
             onOcr = { code ->
                 app.ocrBusy = false
-                if (code == null) app.toast = "코드를 찾지 못했어요. 직접 입력해 주세요."
-                app.entry = EntryDraft(EntryDraft.Mode.NEW, code.orEmpty(), 1, InputMethod.OCR)
+                if (code == null) {
+                    app.ocrFailed = true
+                    app.feedback.warn("코드를 찾지 못했어요")
+                } else {
+                    app.ocrFailed = false
+                    app.entry = EntryDraft(EntryDraft.Mode.NEW, code, 1, InputMethod.OCR)
+                }
             },
         )
     }
@@ -377,13 +397,30 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
 
     LaunchedEffect(app.torchOn, camera) { camera?.cameraControl?.enableTorch(app.torchOn) }
     LaunchedEffect(app.paused, app.entry) { analyzer.paused = app.paused || app.entry != null }
-    LaunchedEffect(app.ocrBusy) { if (app.ocrBusy) analyzer.ocrRequested = true }
+    LaunchedEffect(app.ocrBusy) { if (app.ocrBusy) analyzer.startOcr() }
+    LaunchedEffect(Unit) {
+        analyzer.preferCode = { code -> app.session?.expected?.any { it.code == code } == true }
+    }
     LaunchedEffect(app.trackerResetTick) { analyzer.tracker.reset() }
 
     BoxWithConstraints(modifier.clip(RoundedCornerShape(20.dp)).background(Color.Black)) {
         AndroidView({ previewView }, Modifier.fillMaxSize())
         val det = app.detection
         Canvas(Modifier.fillMaxSize()) {
+            analyzer.viewW = size.width.toInt()
+            analyzer.viewH = size.height.toInt()
+            if (app.ocrBusy) {
+                // 글자 읽기 가이드 상자: 이 안의 글자만 읽음
+                val gw = size.width * 0.9f
+                val gh = size.height * 0.5f
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset((size.width - gw) / 2f, (size.height - gh) / 2f),
+                    size = androidx.compose.ui.geometry.Size(gw, gh),
+                    cornerRadius = CornerRadius(16f, 16f),
+                    style = Stroke(width = 5f),
+                )
+            }
             if (det != null) {
                 val scale = maxOf(size.width / det.imageW, size.height / det.imageH)
                 val ox = (size.width - det.imageW * scale) / 2f
@@ -412,7 +449,7 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
         Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (app.torchOn) Badge("손전등 켜짐", C.yellow)
             if (app.paused) Badge("일시정지", Color.White)
-            if (app.ocrBusy) Badge("글자 읽는 중…", Color.White)
+            if (app.ocrBusy) Badge("상자 안에 코드 글자를 맞춰 주세요", Color.White)
         }
     }
 }

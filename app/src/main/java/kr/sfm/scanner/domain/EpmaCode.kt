@@ -113,10 +113,20 @@ object EpmaCode {
         return String(chars)
     }
 
-    /** 글자 뭉치에서 EPMA 코드 후보 찾기 (OCR 결과용) */
-    fun findInText(text: String): String? {
-        val compact = text.uppercase().replace(" ", "")
-        val candidates = Regex("[A-Z0-9]{15}").findAll(compact).map { correct(it.value) }.toList()
-        return candidates.firstOrNull { isValid(it) } ?: candidates.firstOrNull()
+    /**
+     * 글자 한 줄에서 규칙에 맞는 EPMA 코드만 뽑음 (OCR용).
+     * 자리 규칙으로 교정한 뒤에도 규칙에 안 맞으면 버림 — 이상한 값은 후보가 되지 않음.
+     */
+    fun validCandidates(line: String): List<String> {
+        val compact = line.uppercase().filter { it.isLetterOrDigit() || it == ' ' }.replace(" ", "")
+        val out = linkedSetOf<String>()
+        Regex("[A-Z0-9]{15,}").findAll(compact).forEach { m ->
+            val run = m.value
+            for (i in 0..(run.length - LENGTH)) {
+                val c = correct(run.substring(i, i + LENGTH))
+                if (isValid(c)) out += c
+            }
+        }
+        return out.toList()
     }
 }

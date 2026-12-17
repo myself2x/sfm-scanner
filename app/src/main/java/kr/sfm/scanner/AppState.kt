@@ -64,6 +64,8 @@ class AppState(context: Context) {
     var recordsBox by mutableStateOf<Int?>(null)
     var entry by mutableStateOf<EntryDraft?>(null)
     var ocrBusy by mutableStateOf(false)
+    /** 글자 읽기로 코드를 찾지 못함 → [다시 읽기] [직접 입력] 안내 */
+    var ocrFailed by mutableStateOf(false)
     var toast by mutableStateOf<String?>(null)
 
     /** 공유로 받은 파일을 불러오기 화면에 넘김 */
@@ -90,10 +92,12 @@ class AppState(context: Context) {
     private fun resetView() {
         lastEvent = null
         lastDeleted = null
+        ocrFailed = false
         detection = null
         paused = false
         entry = null
         ocrBusy = false
+        ocrFailed = false
         recordsBox = null
         dupCode = null
         trackerResetTick++
@@ -170,6 +174,7 @@ class AppState(context: Context) {
             dupCode = code; dupAt = now; dupMethod = method
         }
         lastDeleted = null
+        ocrFailed = false
         val rec = ScanRecord(
             id = now * 10 + (s.records.size % 10), code = code, qty = qty.coerceAtLeast(1),
             boxNo = s.currentBox, method = method, time = now, reason = reason,
@@ -206,6 +211,7 @@ class AppState(context: Context) {
         val (rec, idx) = lastDeleted ?: return
         s.records.add(idx.coerceIn(0, s.records.size), rec)
         lastDeleted = null
+        ocrFailed = false
         lastEvent = LastEvent(rec.id, rec.code, Compare.verdict(s, rec.code, rec.boxNo), System.currentTimeMillis())
         commit()
     }
