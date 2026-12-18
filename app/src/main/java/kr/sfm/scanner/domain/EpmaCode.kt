@@ -14,11 +14,11 @@ object EpmaCode {
 
     const val LENGTH = 15
 
-    // 3번째(연도) = 숫자 또는 영문, 4번째(시즌) = 숫자 (0 시즌리스, 1 SS, 2 FW)
-    private val STRICT = Regex("^[0-9A-Z]{2}[0-9A-Z][0-9][A-Z][0-9A-Z]{5}[A-Z][0-9A-Z][0-9][0-9A-Z]{2}$")
+    // 3번째(연도) = 숫자·영문, 4번째(시즌) = 0·1·2, 5번째(성별) = M·F·U, 6번째(SFM코드 첫 자리) = 숫자
+    private val STRICT = Regex("^[0-9A-Z]{2}[0-9A-Z][0-2][MFU][0-9][0-9A-Z]{4}[A-Z][0-9A-Z][0-9][0-9A-Z]{2}$")
 
     /** EPMA 코드처럼 생긴 토큰 (불러오기용 느슨한 패턴) */
-    val LOOSE = Regex("[A-Z0-9]{3}[0-9][A-Z][A-Z0-9]{10}")
+    val LOOSE = Regex("[A-Z0-9]{3}[0-2][MFU][0-9][A-Z0-9]{9}")
 
     /** 브랜드코드 → 이름. 전체 목록(약 190개)은 여기에 추가하면 됩니다. */
     val BRANDS: Map<String, String> = mapOf(
@@ -58,8 +58,8 @@ object EpmaCode {
         val size = code.substring(13, 15)
         return listOf(
             Segment(brand, brand.all { it.isLetterOrDigit() }),
-            Segment(ysc, ysc[0].isLetterOrDigit() && ysc[1].isDigit() && ysc[2] in 'A'..'Z'),
-            Segment(sfm, sfm.all { it.isLetterOrDigit() }),
+            Segment(ysc, ysc[0].isLetterOrDigit() && ysc[1] in '0'..'2' && ysc[2] in "MFU"),
+            Segment(sfm, sfm[0].isDigit() && sfm.all { it.isLetterOrDigit() }),
             Segment(color, color[0] in 'A'..'Z' && color[1].isLetterOrDigit() && color[2].isDigit()),
             Segment(size, size.all { it.isLetterOrDigit() }),
         )
@@ -77,7 +77,7 @@ object EpmaCode {
             '2' -> "FW"
             else -> "시즌 ${code[3]}"
         }
-        val cat = when (code[4]) { 'M' -> "남성"; 'F' -> "여성"; else -> code[4].toString() }
+        val cat = when (code[4]) { 'M' -> "남성"; 'F' -> "여성"; 'U' -> "공용"; else -> code[4].toString() }
         out += "${year ?: "?"} $season $cat"
         out += CATEGORY_KIND[code[5]] ?: "코드 ${code.substring(5, 10)}"
         out += "컬러 ${code.substring(10, 13)}"
@@ -102,7 +102,7 @@ object EpmaCode {
         if (s.length != LENGTH) return s
         // 브랜드(1~2번째)는 1A·IA처럼 숫자·영문이 섞여 있어 고치지 않음 (손글씨는 목록 대조로 정함)
         val letterPos = setOf(4, 10)
-        val digitPos = setOf(3, 12) // 12번째 자리는 영문·숫자 모두 가능
+        val digitPos = setOf(3, 5, 12) // 12번째 자리는 영문·숫자 모두 가능
         val toLetter = mapOf('0' to 'O', '1' to 'I', '8' to 'B', '5' to 'S', '2' to 'Z', '6' to 'G')
         val toDigit = mapOf('O' to '0', 'Q' to '0', 'D' to '0', 'I' to '1', 'L' to '1', 'B' to '8', 'S' to '5', 'Z' to '2', 'G' to '6')
         val chars = s.toCharArray()

@@ -433,6 +433,7 @@ private fun CameraBox(app: AppState, modifier: Modifier) {
     LaunchedEffect(app.ocrBusy) { if (app.ocrBusy) analyzer.startOcr() }
     LaunchedEffect(Unit) {
         analyzer.preferCode = { code -> app.session?.expected?.any { it.code == code } == true }
+        analyzer.snapCode = { code -> app.snapOcr(code) }
     }
     LaunchedEffect(app.trackerResetTick) { analyzer.tracker.reset() }
     LaunchedEffect(app.handShotTick) {

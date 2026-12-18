@@ -12,8 +12,8 @@ android {
         applicationId = "kr.sfm.scanner"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.08"
+        versionCode = 9
+        versionName = "1.09"
     }
 
     signingConfigs {

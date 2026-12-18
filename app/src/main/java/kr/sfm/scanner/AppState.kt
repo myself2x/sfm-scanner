@@ -341,6 +341,18 @@ class AppState(context: Context) {
         record(code, InputMethod.HANDWRITING)
     }
 
+    /**
+     * 글자 읽기 결과를 목록에 맞춤 (카메라 분석 스레드에서 호출).
+     * 대조 목록 → 상품 코드 목록 순. 상품 코드 목록이 있는데 어디에도 맞지 않으면 버림.
+     */
+    fun snapOcr(code: String): String? {
+        val exp = runCatching { session?.expected?.map { it.code }?.toHashSet() }.getOrNull().orEmpty()
+        val prod = products.codes()
+        kr.sfm.scanner.domain.Handwriting.snap(code, exp)?.let { return it }
+        kr.sfm.scanner.domain.Handwriting.snap(code, prod)?.let { return it }
+        return if (prod.isEmpty()) code else null
+    }
+
     // ---------- 데이터 메뉴 ----------
 
     /** 데이터 메뉴를 열자마자 파일 고르기 (목록이 비었을 때) */

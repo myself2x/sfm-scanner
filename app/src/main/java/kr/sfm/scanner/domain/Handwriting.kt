@@ -39,7 +39,7 @@ object Handwriting {
      * 10 숫자, 11 컬러 영문, 12 영문·숫자, 13 숫자, 14~15 사이즈(숫자, FR 같은 영문도 있음)
      */
     val PREFERRED: List<String> = listOf(
-        ALNUM, ALNUM, ALNUM, "012", "MF",
+        ALNUM, ALNUM, ALNUM, "012", "MFU",
         DIGITS, ALNUM, ALNUM, ALNUM, DIGITS,
         LETTERS, ALNUM, DIGITS, ALNUM, ALNUM,
     )
@@ -227,6 +227,34 @@ object Handwriting {
 
         // 3) 목록이 없으면 규칙만
         return Result(chars, red, "규칙", 0)
+    }
+
+    /**
+     * 글자 읽기(인쇄 글자)용: 읽은 코드를 목록에 맞춤.
+     * 목록에 있으면 그대로, 1~2자리만 다르면(비슷한 모양 위주) 목록의 코드로, 많이 다르면 null.
+     */
+    fun snap(code: String, list: Collection<String>): String? {
+        if (list.isEmpty() || code.length != L) return null
+        if (code in list) return code
+        var best: String? = null
+        var bestCost = Float.MAX_VALUE
+        var tie = false
+        for (c in list) {
+            if (c.length != L) continue
+            var diff = 0
+            var cst = 0f
+            for (i in 0 until L) {
+                if (c[i] == code[i]) continue
+                diff++
+                if (diff > 2) break
+                cst += if (c[i] in (LOOKALIKE[code[i]] ?: "")) 0.35f else 1f
+            }
+            if (diff > 2) continue
+            if (cst < bestCost - 0.01f) { best = c; bestCost = cst; tie = false }
+            else if (kotlin.math.abs(cst - bestCost) <= 0.01f) tie = true
+        }
+        // 비슷한 모양 글자 차이는 2자리까지, 전혀 다른 글자는 1자리까지만 고쳐 줌
+        return if (best != null && !tie && bestCost <= 1.0f) best else null
     }
 
     /** 이 자리에서 고를 수 있는 글자 (자판) */

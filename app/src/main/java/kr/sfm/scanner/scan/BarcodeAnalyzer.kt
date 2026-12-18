@@ -88,6 +88,8 @@ class BarcodeAnalyzer(
     @Volatile var viewH = 0
     /** 대조 목록에 있는 코드인지 (후보가 여럿이면 우선) */
     @Volatile var preferCode: (String) -> Boolean = { false }
+    /** 읽은 코드를 목록에 맞춤 (null = 목록과 너무 달라 버림) */
+    @Volatile var snapCode: (String) -> String? = { it }
     @Volatile private var ocrStartRequested = false
     @Volatile private var ocrActive = false
     private var ocrStart = 0L
@@ -127,7 +129,8 @@ class BarcodeAnalyzer(
                         for (block in t.textBlocks) for (line in block.lines) {
                             val b = line.boundingBox ?: continue
                             if (!region.contains(b.centerX(), b.centerY())) continue
-                            EpmaCode.validCandidates(line.text).forEach { c -> ocrCounts[c] = (ocrCounts[c] ?: 0) + 1 }
+                            EpmaCode.validCandidates(line.text).mapNotNull { snapCode(it) }.distinct()
+                                .forEach { c -> ocrCounts[c] = (ocrCounts[c] ?: 0) + 1 }
                         }
                         val sure = ocrCounts.filter { it.value >= 2 }
                         found = sure.keys.firstOrNull { preferCode(it) } ?: sure.maxByOrNull { it.value }?.key
