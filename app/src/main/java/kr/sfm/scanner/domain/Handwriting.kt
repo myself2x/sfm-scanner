@@ -102,6 +102,35 @@ object Handwriting {
         return glyphs.subList(best, best + L)
     }
 
+    /** 읽은 글자 g 자리에 x가 들어갈 때의 비용 (작을수록 비슷함) */
+    private fun cost(g: Glyph?, x: Char): Float {
+        if (g == null) return 0.7f
+        val c = g.ch.uppercaseChar()
+        if (x == c) return 0f
+        if (x in (LOOKALIKE[c] ?: "")) return 0.35f
+        // 확신이 낮게 읽힌 글자는 틀려도 덜 손해
+        return 0.5f + 0.5f * g.conf.coerceIn(0f, 1f)
+    }
+
+    private fun costOf(glyphs: List<Glyph>, code: String, from: Int, to: Int): Float {
+        var c = 0f
+        for (i in from until to) c += cost(glyphs.getOrNull(i), code[i])
+        return c
+    }
+
+    /** 목록에서 [from, to) 구간이 가장 가까운 값들 (비용, 후보들) */
+    private fun nearest(glyphs: List<Glyph>, parts: Collection<String>, from: Int, to: Int): Pair<Float, List<String>>? {
+        var best = Float.MAX_VALUE
+        val scored = ArrayList<Pair<String, Float>>()
+        for (pt in parts) {
+            val c = costOf(glyphs, pt, from, to)
+            scored += pt to c
+            if (c < best) best = c
+        }
+        if (scored.isEmpty()) return null
+        return best to scored.filter { it.second - best < 0.3f }.map { it.first }
+    }
+
     /**
      * @param expected 지금 작업의 대조 목록 코드 (없으면 빈 목록)
      * @param products 전체 상품 코드 목록 (없으면 빈 목록)
@@ -111,42 +140,51 @@ object Handwriting {
         val sl = slots(glyphs)
 
         // 규칙만으로 정한 결과
-        val ruleChars = CharArray(L) { i -> sl[i].cands.maxByOrNull { it.value }?.key ?: '?' }
-        val ruleRed = BooleanArray(L) { i -> !sl[i].sure }
+        val chars = CharArray(L) { i -> sl[i].cands.maxByOrNull { it.value }?.key ?: '?' }
+        val red = BooleanArray(L) { i -> !sl[i].sure }
 
-        fun tryList(list: Collection<String>, name: String): Result? {
-            if (list.isEmpty()) return null
-            data class Hit(val code: String, val miss: Int, val score: Float)
-            val hits = ArrayList<Hit>()
-            for (code in list) {
-                if (code.length != L) continue
-                var miss = 0
-                var score = 0f
-                for (i in 0 until L) {
-                    val p = sl[i].cands[code[i]]
-                    if (p == null) { miss++; if (miss > 3) break } else score += p
-                }
-                if (miss <= 3) hits += Hit(code, miss, score)
+        // 목록의 값으로 [from, to) 구간을 채움.
+        // 목록으로 하나로 정해지면 읽은 글자와 달라도 검정(목록이 판별), 후보끼리 다른 자리만 빨강.
+        // 다만 목록과 꽤 다르게 읽혔으면(loose) 읽은 글자와 다른 자리도 빨강으로 확인받음.
+        fun apply(chosen: String, ties: List<String>, from: Int, to: Int, loose: Boolean) {
+            for (i in from until to) {
+                chars[i] = chosen[i]
+                val g = glyphs.getOrNull(i)
+                val readSame = g != null && g.ch.uppercaseChar() == chosen[i]
+                red[i] = ties.any { it[i] != chosen[i] } || (loose && !readSame)
             }
-            if (hits.isEmpty()) return null
-            val minMiss = hits.minOf { it.miss }
-            // 확실히 읽힌 자리가 틀리면 다른 상품일 수 있어 허용 폭을 좁힘
-            val pool = hits.filter { it.miss == minMiss }.sortedByDescending { it.score }
-            val bestScore = pool.first().score
-            val tied = pool.filter { bestScore - it.score < 0.35f }
-            val chosen = tied.first().code
-            val red = BooleanArray(L) { i ->
-                val differs = tied.any { it.code[i] != chosen[i] }
-                val notRead = sl[i].cands[chosen[i]] == null   // 읽은 글자와 다름
-                differs || notRead
-            }
-            // 목록과 3자리 넘게 다르면 쓰지 않음, 2~3자리 다르면 빨간색으로 그대로 보여줌
-            return Result(chosen.toCharArray(), red, name, tied.size)
         }
 
-        return tryList(expected, "대조 목록")
-            ?: tryList(products, "상품 코드 목록")
-            ?: Result(ruleChars, ruleRed, "규칙", 0)
+        // 1) 전체 코드: 대조 목록 → 상품 코드 목록 순, 가장 가까운 코드 (15자 중 약 3자 넘게 다르면 쓰지 않음)
+        for ((list, name) in listOf(expected to "대조 목록", products to "상품 코드 목록")) {
+            val full = list.filter { it.length == L }
+            val near = nearest(glyphs, full, 0, L) ?: continue
+            if (near.first <= 3.0f) {
+                val ties = near.second
+                apply(ties.first(), ties, 0, L, loose = near.first > 1.5f)
+                return Result(chars, red, name, ties.size)
+            }
+        }
+
+        // 2) 전체 코드는 목록에 없음 (새 컬러·사이즈 등): 목록에 있는 값으로 앞부분만 맞춤
+        val all = (expected + products).filter { it.length == L }
+        if (all.isNotEmpty()) {
+            // 브랜드+연도+시즌+성별+SFM코드 (앞 10자리)
+            val style = nearest(glyphs, all.map { it.substring(0, 10) }.toHashSet(), 0, 10)
+            if (style != null && style.first <= 2.5f) {
+                apply(style.second.first(), style.second, 0, 10, loose = style.first > 1.2f)
+                return Result(chars, red, "상품 코드 목록(스타일)", style.second.size)
+            }
+            // 브랜드 (앞 2자리): 목록에 없는 브랜드는 고르지 않음 (예: HU가 없으면 HU가 나오지 않음)
+            val brand = nearest(glyphs, all.map { it.substring(0, 2) }.toHashSet(), 0, 2)
+            if (brand != null) {
+                apply(brand.second.first(), brand.second, 0, 2, loose = brand.first > 0.8f)
+                return Result(chars, red, "상품 코드 목록(브랜드)", brand.second.size)
+            }
+        }
+
+        // 3) 목록이 없으면 규칙만
+        return Result(chars, red, "규칙", 0)
     }
 
     /** 이 자리에서 고를 수 있는 글자 (자판) */
