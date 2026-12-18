@@ -112,23 +112,56 @@ object Handwriting {
         return 0.5f + 0.5f * g.conf.coerceIn(0f, 1f)
     }
 
-    private fun costOf(glyphs: List<Glyph>, code: String, from: Int, to: Int): Float {
-        var c = 0f
-        for (i in from until to) c += cost(glyphs.getOrNull(i), code[i])
-        return c
+    // ---------- 글자가 빠지거나 더 들어가도 맞추는 비교 (편집 거리) ----------
+
+    /** 읽은 글자 하나가 더 들어감 (얼룩·밑줄 등) */
+    private const val EXTRA = 0.6f
+    /** 코드 글자 하나를 못 읽음 */
+    private const val MISSING = 0.7f
+
+    private class Align(val dist: Float, val readSame: BooleanArray, val end: Int)
+
+    /**
+     * 읽은 글자들(g)과 목록 값(t)을 맞춤.
+     * @param freeTail true면 t 뒤에 남는 읽은 글자는 셈하지 않음 (앞부분만 비교할 때)
+     */
+    private fun align(g: List<Glyph>, t: String, freeTail: Boolean, withPath: Boolean): Align {
+        val n = g.size
+        val m = t.length
+        val d = Array(n + 1) { FloatArray(m + 1) }
+        for (i in 1..n) d[i][0] = i * EXTRA * 0.5f // 앞쪽 군더더기 글자는 덜 셈
+        for (j in 1..m) d[0][j] = j * MISSING
+        for (i in 1..n) for (j in 1..m) {
+            d[i][j] = minOf(
+                d[i - 1][j - 1] + cost(g[i - 1], t[j - 1]),
+                d[i - 1][j] + EXTRA,
+                d[i][j - 1] + MISSING,
+            )
+        }
+        var endI = n
+        if (freeTail) for (i in 0..n) if (d[i][m] < d[endI][m]) endI = i
+        val same = BooleanArray(m)
+        if (withPath) {
+            var i = endI
+            var j = m
+            while (i > 0 && j > 0) {
+                val diag = d[i - 1][j - 1] + cost(g[i - 1], t[j - 1])
+                when {
+                    d[i][j] == diag -> { same[j - 1] = g[i - 1].ch.uppercaseChar() == t[j - 1]; i--; j-- }
+                    d[i][j] == d[i - 1][j] + EXTRA -> i--
+                    else -> j--
+                }
+            }
+        }
+        return Align(d[endI][m], same, endI)
     }
 
-    /** 목록에서 [from, to) 구간이 가장 가까운 값들 (비용, 후보들) */
-    private fun nearest(glyphs: List<Glyph>, parts: Collection<String>, from: Int, to: Int): Pair<Float, List<String>>? {
-        var best = Float.MAX_VALUE
-        val scored = ArrayList<Pair<String, Float>>()
-        for (pt in parts) {
-            val c = costOf(glyphs, pt, from, to)
-            scored += pt to c
-            if (c < best) best = c
-        }
-        if (scored.isEmpty()) return null
-        return best to scored.filter { it.second - best < 0.3f }.map { it.first }
+    /** 목록에서 가장 가까운 값들 (거리, 후보들) */
+    private fun nearest(g: List<Glyph>, parts: Collection<String>, freeTail: Boolean): Pair<Float, List<String>>? {
+        if (parts.isEmpty()) return null
+        val scored = parts.map { it to align(g, it, freeTail, false).dist }
+        val best = scored.minOf { it.second }
+        return best to scored.filter { it.second - best < 0.3f }.sortedBy { it.second }.map { it.first }
     }
 
     /**
@@ -136,49 +169,58 @@ object Handwriting {
      * @param products 전체 상품 코드 목록 (없으면 빈 목록)
      */
     fun resolve(read: List<Glyph>, expected: Collection<String>, products: Collection<String>): Result {
-        val glyphs = fitTo15(read)
-        val sl = slots(glyphs)
+        val fitted = fitTo15(read)
+        val sl = slots(fitted)
 
         // 규칙만으로 정한 결과
         val chars = CharArray(L) { i -> sl[i].cands.maxByOrNull { it.value }?.key ?: '?' }
         val red = BooleanArray(L) { i -> !sl[i].sure }
 
-        // 목록의 값으로 [from, to) 구간을 채움.
+        // 목록의 값으로 [0, to) 구간을 채움.
         // 목록으로 하나로 정해지면 읽은 글자와 달라도 검정(목록이 판별), 후보끼리 다른 자리만 빨강.
-        // 다만 목록과 꽤 다르게 읽혔으면(loose) 읽은 글자와 다른 자리도 빨강으로 확인받음.
-        fun apply(chosen: String, ties: List<String>, from: Int, to: Int, loose: Boolean) {
-            for (i in from until to) {
+        // 목록과 꽤 다르게 읽혔으면(loose) 읽은 글자와 다른 자리도 빨강으로 확인받음.
+        fun apply(chosen: String, ties: List<String>, to: Int, freeTail: Boolean, loose: Boolean): Int {
+            val al = align(read, chosen, freeTail, true)
+            for (i in 0 until to) {
                 chars[i] = chosen[i]
-                val g = glyphs.getOrNull(i)
-                val readSame = g != null && g.ch.uppercaseChar() == chosen[i]
-                red[i] = ties.any { it[i] != chosen[i] } || (loose && !readSame)
+                red[i] = ties.any { it[i] != chosen[i] } || (loose && !al.readSame[i])
             }
+            return al.end
         }
 
-        // 1) 전체 코드: 대조 목록 → 상품 코드 목록 순, 가장 가까운 코드 (15자 중 약 3자 넘게 다르면 쓰지 않음)
+        // 1) 전체 코드: 대조 목록 → 상품 코드 목록 순, 글자가 빠지거나 더 읽혀도 가장 가까운 코드
         for ((list, name) in listOf(expected to "대조 목록", products to "상품 코드 목록")) {
-            val full = list.filter { it.length == L }
-            val near = nearest(glyphs, full, 0, L) ?: continue
-            if (near.first <= 3.0f) {
-                val ties = near.second
-                apply(ties.first(), ties, 0, L, loose = near.first > 1.5f)
-                return Result(chars, red, name, ties.size)
+            val near = nearest(read, list.filter { it.length == L }.toHashSet(), false) ?: continue
+            if (near.first <= 5.0f) {
+                apply(near.second.first(), near.second, L, false, loose = near.first > 1.5f)
+                return Result(chars, red, name, near.second.size)
             }
         }
 
-        // 2) 전체 코드는 목록에 없음 (새 컬러·사이즈 등): 목록에 있는 값으로 앞부분만 맞춤
+        // 2) 전체 코드는 목록에 없음 (새 컬러·사이즈 등): 목록에 있는 값으로 앞부분을 맞추고, 나머지는 규칙
         val all = (expected + products).filter { it.length == L }
         if (all.isNotEmpty()) {
-            // 브랜드+연도+시즌+성별+SFM코드 (앞 10자리)
-            val style = nearest(glyphs, all.map { it.substring(0, 10) }.toHashSet(), 0, 10)
-            if (style != null && style.first <= 2.5f) {
-                apply(style.second.first(), style.second, 0, 10, loose = style.first > 1.2f)
+            fun restByRules(from: Int, end: Int) {
+                // 앞부분에 쓴 읽은 글자 뒤로 남은 글자를 [from]번째 자리부터 규칙으로
+                val rest = List(from) { Glyph('?', 0f) } + read.drop(end)
+                val rs = slots(rest)
+                for (i in from until L) {
+                    chars[i] = rs[i].cands.maxByOrNull { it.value }?.key ?: '?'
+                    red[i] = !rs[i].sure
+                }
+            }
+            // 앞 10자리: 브랜드+연도+시즌+성별+SFM코드
+            val style = nearest(read, all.map { it.substring(0, 10) }.toHashSet(), true)
+            if (style != null && style.first <= 3.0f) {
+                val end = apply(style.second.first(), style.second, 10, true, loose = style.first > 1.2f)
+                restByRules(10, end)
                 return Result(chars, red, "상품 코드 목록(스타일)", style.second.size)
             }
-            // 브랜드 (앞 2자리): 목록에 없는 브랜드는 고르지 않음 (예: HU가 없으면 HU가 나오지 않음)
-            val brand = nearest(glyphs, all.map { it.substring(0, 2) }.toHashSet(), 0, 2)
+            // 앞 2자리: 목록에 없는 브랜드는 고르지 않음
+            val brand = nearest(read, all.map { it.substring(0, 2) }.toHashSet(), true)
             if (brand != null) {
-                apply(brand.second.first(), brand.second, 0, 2, loose = brand.first > 0.8f)
+                val end = apply(brand.second.first(), brand.second, 2, true, loose = brand.first > 0.8f)
+                restByRules(2, end)
                 return Result(chars, red, "상품 코드 목록(브랜드)", brand.second.size)
             }
         }

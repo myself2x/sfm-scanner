@@ -57,7 +57,12 @@ class HandOcr {
         }.sortedWith(compareBy({ (it.boundingBox?.top ?: 0) / 40 }, { it.boundingBox?.left ?: 0 }))
         // 글자 수가 가장 많은 줄을 먼저 보고, 15자가 안 되면 다른 줄도 이어 붙임
         val main = lines.maxByOrNull { l -> l.text.count { it.isLetterOrDigit() } } ?: return emptyList()
-        val use = if (main.text.count { it.isLetterOrDigit() } >= 15) listOf(main) else lines
+        // 같은 높이에 있는 줄만 이어 붙임 (위·아래 인쇄 글자는 섞지 않음)
+        val mb = main.boundingBox
+        val use = if (mb == null) listOf(main) else lines.filter { l ->
+            val b = l.boundingBox ?: return@filter false
+            b.centerY() in mb.top..mb.bottom
+        }.sortedBy { it.boundingBox?.left ?: 0 }
         val out = ArrayList<Glyph>()
         for (line in use) for (el in line.elements) {
             val symbols = runCatching { el.symbols }.getOrNull().orEmpty()
