@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kr.sfm.scanner.domain.EpmaCode
+import kr.sfm.scanner.domain.Handwriting
 import kr.sfm.scanner.scan.Feedback
 import java.io.IOException
 import java.util.UUID
@@ -36,6 +37,31 @@ class OnlineState(private val feedback: Feedback) {
     var offline by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
+
+    // ---------- 글자 읽기 (바코드가 안 읽힐 때 택에 인쇄된 코드를 읽음) ----------
+    var reading by mutableStateOf(false)
+        private set
+    var readFailed by mutableStateOf(false)
+        private set
+    /** 읽은 코드. 사람이 확인해야 대조에 넣음 */
+    var readCode by mutableStateOf<String?>(null)
+
+    fun startReading() { answer = null; readFailed = false; readCode = null; reading = true }
+
+    fun readDone(code: String?) {
+        if (!reading) return
+        reading = false
+        if (code == null) { readFailed = true; feedback.warn("코드를 찾지 못했어요") } else readCode = code
+    }
+
+    private fun clearReading() { reading = false; readFailed = false; readCode = null }
+
+    fun inOrder(code: String) = state?.lines?.any { it.code == code } == true
+
+    /** 주문에 없는 코드로 읽혔을 때, 주문에 있는 아주 비슷한 코드. 사이즈만 다른 상품일 수 있어 자동으로 바꾸지 않음 */
+    fun similarInOrder(code: String): String? =
+        if (inOrder(code)) null else Handwriting.snap(code, state?.lines?.map { it.code }?.distinct().orEmpty())
+
     var worker = ""
 
     /** 보냈지만 답을 못 받은 스캔. 서버에 들어갔을 수도 있어, 다시 연결되면 취소를 보냄 */
@@ -74,12 +100,13 @@ class OnlineState(private val feedback: Feedback) {
         client = null; linked = false; offline = false
         round = null; state = null; answer = null; rounds = emptyList(); peek = false
         lastQr = ""
+        clearReading()
         unsure.clear()
     }
 
-    fun openRound(name: String) { round = name; state = null; answer = null; refresh() }
+    fun openRound(name: String) { clearReading(); round = name; state = null; answer = null; refresh() }
 
-    fun closeRound() { round = null; state = null; answer = null; peek = false; loadRounds() }
+    fun closeRound() { clearReading(); round = null; state = null; answer = null; peek = false; loadRounds() }
 
     fun choosePeek(on: Boolean) { peek = on; answer = null }
 
@@ -150,8 +177,27 @@ class OnlineState(private val feedback: Feedback) {
         }
     }
 
+    /** 다시 찍기: 이 차수에서 찍은 것을 모두 지움 (다른 휴대폰이 찍은 것 포함) */
+    fun resetRound() {
+        val c = client ?: return
+        val name = round ?: return
+        if (offline) { feedback.error("연결 끊김"); return }
+        io.execute {
+            val r = runCatching { c.reset(name) }
+            main.post {
+                if (client !== c || round != name) return@post
+                r.onSuccess {
+                    answer = null; peek = false; lastCode = ""
+                    message = "모두 지웠어요. 처음부터 다시 찍어 주세요."
+                    feedback.deleted(true); refresh()
+                }.onFailure { failed(it) }
+            }
+        }
+    }
+
     private fun show(a: ScanAnswer) {
         answer = a
+        readFailed = false
         when (a.kind) {
             ScanKind.OK, ScanKind.PEEK -> { feedback.ok(); feedback.say(a.nos.joinToString(", ") { "${it.toIntOrNull() ?: it}번" }) }
             ScanKind.OVER -> feedback.warn("초과")

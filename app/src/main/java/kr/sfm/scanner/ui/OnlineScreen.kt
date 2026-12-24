@@ -11,6 +11,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -47,7 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +134,7 @@ private fun RoundsView(app: AppState) {
 private fun Work(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit, modifier: Modifier) {
     val o = app.online
     var torch by remember { mutableStateOf(false) }
+    var askReset by remember { mutableStateOf(false) }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -143,29 +149,41 @@ private fun Work(app: AppState, cameraGranted: Boolean, requestCamera: () -> Uni
         }
         ScanCamera(
             cameraGranted, requestCamera, torch, resetKey = o.peek,
-            onQr = null, onCode = { if (!app.onlineTyping) o.scan(it) }, modifier = Modifier.fillMaxWidth().height(140.dp),
+            onQr = null, onCode = { if (!app.onlineTyping && o.readCode == null) o.scan(it) },
+            modifier = Modifier.fillMaxWidth().height(170.dp), app = app,
         )
         AnswerPanel(o)
-        PackList(o, Modifier.weight(1f))
+        PackList(o, Modifier.weight(1f)) { askReset = true }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ToolButton(Icons.Filled.FlashlightOn, "손전등", on = torch) { torch = !torch }
             ToolButton(Icons.Filled.Keyboard, "직접 입력") { app.onlineTyping = true }
+            ToolButton(Icons.Filled.TextFields, if (o.reading) "읽는 중" else if (o.readFailed) "다시 읽기" else "글자 읽기", on = o.reading) {
+                if (!cameraGranted) requestCamera() else if (!o.reading) o.startReading()
+            }
             ToolButton(Icons.Filled.Delete, "방금 것 취소") { o.undo() }
         }
     }
     if (app.onlineTyping) TypeDialog(app)
+    o.readCode?.let { ReadDialog(o, it) }
+    if (askReset) AlertDialog(
+        onDismissRequest = { askReset = false },
+        title = { Text("${o.round}를 처음부터 다시 찍을까요?") },
+        text = { Text("지금까지 찍은 ${o.state?.done ?: 0}개가 모두 지워집니다.\n다른 휴대폰으로 찍은 것도 함께 지워지고, 되돌릴 수 없습니다.") },
+        confirmButton = { TextButton(onClick = { askReset = false; o.resetRound() }) { Text("모두 지우고 다시 찍기", color = C.red) } },
+        dismissButton = { TextButton(onClick = { askReset = false }) { Text("취소") } },
+    )
 }
 
 /** 포장번호(고객)별로 묶어 찾은 것·못 찾은 것을 보여줌. 덜 찾은 고객이 위로 */
 @Composable
-private fun PackList(o: OnlineState, modifier: Modifier) {
+private fun PackList(o: OnlineState, modifier: Modifier, onReset: () -> Unit) {
     var onlyLeft by remember { mutableStateOf(false) }
     val packs = o.state?.lines.orEmpty().groupBy { it.no }.values.toList()
     val left = packs.filter { p -> p.any { it.done < it.need } }
     val shown = if (onlyLeft) left else left + (packs - left.toSet())
     val current = o.answer?.takeIf { it.kind == ScanKind.OK || it.kind == ScanKind.PEEK }?.nos.orEmpty()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 "다 찾은 고객 ${packs.size - left.size} / ${packs.size}명", color = Color.White, fontSize = 15.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
@@ -173,7 +191,12 @@ private fun PackList(o: OnlineState, modifier: Modifier) {
             Text(
                 if (onlyLeft) "전체 보기" else "못 찾은 것만", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (onlyLeft) C.blue else C.ctrl)
-                    .clickable { onlyLeft = !onlyLeft }.padding(horizontal = 14.dp, vertical = 12.dp),
+                    .clickable { onlyLeft = !onlyLeft }.padding(horizontal = 12.dp, vertical = 12.dp),
+            )
+            Text(
+                "다시 찍기", color = C.redBright, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(C.ctrl).clickable { onReset() }
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
             )
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -214,14 +237,19 @@ private fun PackList(o: OnlineState, modifier: Modifier) {
 private fun AnswerPanel(o: OnlineState) {
     val a = o.answer
     val (bg, line) = when (a?.kind) {
-        null -> C.panel to C.line
+        null -> if (o.readFailed) Color(0xFF3A2E10) to C.amber else C.panel to C.line
         ScanKind.OK -> Color(0xFF0E3A22) to C.green
         ScanKind.PEEK -> Color(0xFF14264F) to C.blue
         ScanKind.OVER -> Color(0xFF3A2E10) to C.amber
         ScanKind.UNKNOWN, ScanKind.BAD -> C.redPanel to C.red
     }
     val title = when (a?.kind) {
-        null -> if (o.peek) "찍으면 번호만 알려줍니다" else "바코드를 찍어 주세요"
+        null -> when {
+            o.reading -> "흰 상자 안에 코드 글자를 맞춰 주세요"
+            o.readFailed -> "코드를 찾지 못했어요\n글자를 상자에 맞추고 \"다시 읽기\"를 눌러 주세요"
+            o.peek -> "찍으면 번호만 알려줍니다"
+            else -> "바코드를 찍어 주세요"
+        }
         ScanKind.OK -> "포장번호"
         ScanKind.PEEK -> "포장번호 (개수에 넣지 않음)"
         ScanKind.OVER -> "초과 · 아래 박스에 다시 넣으세요"
@@ -262,11 +290,46 @@ private fun TypeDialog(app: AppState) {
     )
 }
 
-/** 카메라 미리보기 + 바코드 인식 (기존 인식기를 그대로 사용) */
+/** 글자 읽기 결과 확인: 맞다고 해야 대조에 넣음 */
+@Composable
+private fun ReadDialog(o: OnlineState, read: String) {
+    var text by remember(read) { mutableStateOf(read) }
+    val code = EpmaCode.normalize(text)
+    val similar = if (code.length == EpmaCode.LENGTH) o.similarInOrder(code) else null
+    AlertDialog(
+        onDismissRequest = { o.readCode = null },
+        title = { Text("읽은 코드가 택과 같나요?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("다르면 고쳐 주세요 (${code.length} / 15자리)") })
+                if (similar != null) {
+                    Text("주문에는 없는 코드입니다. 주문에 비슷한 코드가 있으니 택과 비교해 주세요.", fontSize = 14.sp)
+                    val diff = similar.indices.filter { similar[it] != code[it] }.joinToString(", ") { "${it + 1}번째 ${code[it]} → ${similar[it]}" }
+                    Text(similar, fontFamily = Mono, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(diff, fontSize = 13.sp)
+                    TextButton(onClick = { text = similar }) { Text("택이 이 코드가 맞음") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = code.length == EpmaCode.LENGTH, onClick = { o.readCode = null; o.scan(code) }) {
+                Text(if (o.peek) "번호 보기" else "대조하기")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { o.startReading() }) { Text("다시 읽기") }
+                TextButton(onClick = { o.readCode = null }) { Text("취소") }
+            }
+        },
+    )
+}
+
+/** 카메라 미리보기 + 바코드 인식 (기존 인식기를 그대로 사용). app을 주면 글자 읽기도 함 */
 @Composable
 private fun ScanCamera(
     granted: Boolean, request: () -> Unit, torch: Boolean, resetKey: Any,
-    onQr: ((String) -> Unit)?, onCode: (String) -> Unit, modifier: Modifier,
+    onQr: ((String) -> Unit)?, onCode: (String) -> Unit, modifier: Modifier, app: AppState? = null,
 ) {
     if (!granted) {
         Box(modifier.clip(RoundedCornerShape(20.dp)).background(C.panel).clickable { request() }, contentAlignment = Alignment.Center) {
@@ -282,8 +345,15 @@ private fun ScanCamera(
     val analyzer = remember {
         BarcodeAnalyzer(
             acceptCode = { onQr == null && it.length == EpmaCode.LENGTH },
-            onDetection = {}, onConfirmed = { onCode(it) }, onOcr = {},
-        ).also { it.onQr = onQr }
+            onDetection = {}, onConfirmed = { onCode(it) }, onOcr = { app?.online?.readDone(it) },
+        ).also {
+            it.onQr = onQr
+            if (app != null) {
+                it.preferCode = { c -> app.online.inOrder(c) || c in app.products.codes() }
+                // 상품 코드 목록이 있으면 거기에만 맞춤. 주문 목록에는 자동으로 맞추지 않음 (확인 창에서 사람이 고름)
+                it.snapCode = { c -> if (app.online.inOrder(c)) c else kr.sfm.scanner.domain.Handwriting.snap(c, app.products.codes()) ?: c }
+            }
+        }
     }
     DisposableEffect(owner) {
         var closed = false
@@ -314,5 +384,25 @@ private fun ScanCamera(
     }
     LaunchedEffect(torch, camera) { camera?.cameraControl?.enableTorch(torch) }
     LaunchedEffect(resetKey) { analyzer.tracker.reset() }
-    AndroidView({ previewView }, modifier.clip(RoundedCornerShape(20.dp)))
+    val reading = app?.online?.reading == true
+    LaunchedEffect(reading) { if (reading) analyzer.startOcr() }
+    LaunchedEffect(app?.onlineTyping, app?.online?.readCode) {
+        analyzer.paused = app != null && (app.onlineTyping || app.online.readCode != null)
+    }
+    Box(modifier.clip(RoundedCornerShape(20.dp)).background(Color.Black)) {
+        AndroidView({ previewView }, Modifier.fillMaxSize())
+        Canvas(Modifier.fillMaxSize()) {
+            analyzer.viewW = size.width.toInt()
+            analyzer.viewH = size.height.toInt()
+            if (reading) {
+                // 글자 읽기 상자: 이 안의 글자만 읽음 (기존 스캔 화면과 같은 크기 비율)
+                val gw = size.width * 0.9f
+                val gh = size.height * 0.5f
+                drawRoundRect(
+                    color = Color.White, topLeft = Offset((size.width - gw) / 2f, (size.height - gh) / 2f),
+                    size = androidx.compose.ui.geometry.Size(gw, gh), cornerRadius = CornerRadius(16f, 16f), style = Stroke(width = 5f),
+                )
+            }
+        }
+    }
 }

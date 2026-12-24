@@ -78,6 +78,9 @@ class OnlineClient(private val link: ServerLink) {
 
     fun cancel(id: String) { post("cancel", JSONObject().put("id", id)) }
 
+    /** 이 차수의 대조 기록을 모두 지움 */
+    fun reset(round: String) { post("reset", JSONObject().put("round", round)) }
+
     private fun strings(a: JSONArray) = (0 until a.length()).map { a.getString(it) }
 
     private fun post(path: String, body: JSONObject): JSONObject {
@@ -105,6 +108,7 @@ class OnlineClient(private val link: ServerLink) {
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             val status = c.responseCode
             if (status == 403) throw ServerSays("연결이 만료됐어요. PC 화면의 QR코드를 다시 찍어 주세요.", true)
+            if (status == 404) throw ServerSays("PC 데모 프로그램이 예전 것이에요. 새 파일로 바꿔 주세요.", false)
             if (status != 200) throw IOException("응답 $status")
             val o = try {
                 JSONObject(c.inputStream.bufferedReader().use { it.readText() })
