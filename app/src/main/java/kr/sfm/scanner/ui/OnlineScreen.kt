@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,13 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FlashlightOn
-import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -82,7 +80,7 @@ fun OnlineScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Uni
         while (o.linked) { o.refresh(); delay(2000) }
     }
 
-    Column(Modifier.fillMaxSize().background(C.ink).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().background(C.ink).padding(start = 16.dp, end = 16.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(C.panel).clickable { back() },
@@ -135,8 +133,14 @@ private fun Work(app: AppState, cameraGranted: Boolean, requestCamera: () -> Uni
     val o = app.online
     var torch by remember { mutableStateOf(false) }
     var askReset by remember { mutableStateOf(false) }
+    /** 전체 리스트: 포장번호 칸을 숨기고 그 자리까지 목록을 보여줌 */
+    var listOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = listOpen) { listOpen = false }
+    // 새로 찍으면 번호·경고를 놓치지 않게 포장번호 화면으로 돌아감
+    LaunchedEffect(o.answer?.id) { if (o.answer != null) listOpen = false }
+    LaunchedEffect(o.reading, o.readFailed) { if (o.reading || o.readFailed) listOpen = false }
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(false to "대조 (개수에 넣기)", true to "확인만 (번호 보기)").forEach { (look, label) ->
                 val on = o.peek == look
@@ -150,17 +154,19 @@ private fun Work(app: AppState, cameraGranted: Boolean, requestCamera: () -> Uni
         ScanCamera(
             cameraGranted, requestCamera, torch, resetKey = o.peek,
             onQr = null, onCode = { if (!app.onlineTyping && o.readCode == null) o.scan(it) },
-            modifier = Modifier.fillMaxWidth().height(170.dp), app = app,
+            // 글자 읽기 중에는 글자를 맞추기 쉽게 잠시 키움
+            modifier = Modifier.fillMaxWidth().height(if (o.reading || o.readFailed) 170.dp else 119.dp), app = app,
         )
-        AnswerPanel(o)
-        PackList(o, Modifier.weight(1f)) { askReset = true }
+        if (!listOpen) AnswerPanel(o)
+        PackList(o, Modifier.weight(1f), listOpen, { listOpen = it }) { askReset = true }
+        // 보이는 높이는 26dp지만, 위아래 빈 곳까지 눌리게 해서 장갑을 끼거나 급할 때도 누를 수 있게 함
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ToolButton(Icons.Filled.FlashlightOn, "손전등", on = torch) { torch = !torch }
-            ToolButton(Icons.Filled.Keyboard, "직접 입력") { app.onlineTyping = true }
-            ToolButton(Icons.Filled.TextFields, if (o.reading) "읽는 중" else if (o.readFailed) "다시 읽기" else "글자 읽기", on = o.reading) {
+            SlimButton("손전등", on = torch) { torch = !torch }
+            SlimButton("직접 입력") { app.onlineTyping = true }
+            SlimButton(if (o.reading) "읽는 중" else if (o.readFailed) "다시 읽기" else "글자 읽기", on = o.reading) {
                 if (!cameraGranted) requestCamera() else if (!o.reading) o.startReading()
             }
-            ToolButton(Icons.Filled.Delete, "방금 것 취소") { o.undo() }
+            SlimButton("직전 취소") { o.undo() }
         }
     }
     if (app.onlineTyping) TypeDialog(app)
@@ -176,30 +182,25 @@ private fun Work(app: AppState, cameraGranted: Boolean, requestCamera: () -> Uni
 
 /** 포장번호(고객)별로 묶어 찾은 것·못 찾은 것을 보여줌. 덜 찾은 고객이 위로 */
 @Composable
-private fun PackList(o: OnlineState, modifier: Modifier, onReset: () -> Unit) {
+private fun PackList(o: OnlineState, modifier: Modifier, open: Boolean, onOpen: (Boolean) -> Unit, onReset: () -> Unit) {
     var onlyLeft by remember { mutableStateOf(false) }
     val packs = o.state?.lines.orEmpty().groupBy { it.no }.values.toList()
     val left = packs.filter { p -> p.any { it.done < it.need } }
-    val shown = if (onlyLeft) left else left + (packs - left.toSet())
+    val scroll = rememberLazyListState()
+    LaunchedEffect(open, onlyLeft) { scroll.scrollToItem(0) }
+    val shown = if (open && onlyLeft) left else left + (packs - left.toSet())
     val current = o.answer?.takeIf { it.kind == ScanKind.OK || it.kind == ScanKind.PEEK }?.nos.orEmpty()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                "다 찾은 고객 ${packs.size - left.size} / ${packs.size}명", color = Color.White, fontSize = 15.sp,
+                "다 찾음 ${packs.size - left.size} / ${packs.size}명", color = Color.White, fontSize = 15.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
             )
-            Text(
-                if (onlyLeft) "전체 보기" else "못 찾은 것만", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (onlyLeft) C.blue else C.ctrl)
-                    .clickable { onlyLeft = !onlyLeft }.padding(horizontal = 12.dp, vertical = 12.dp),
-            )
-            Text(
-                "다시 찍기", color = C.redBright, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(C.ctrl).clickable { onReset() }
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-            )
+            if (open) HeadButton(if (onlyLeft) "모두 보기" else "못 찾은 것만", bg = C.ctrl) { onlyLeft = !onlyLeft }
+            else HeadButton("다시 찍기", bg = C.ctrl, fg = C.redBright) { onReset() }
+            HeadButton(if (open) "리스트 닫기" else "전체 리스트", bg = C.blue) { onlyLeft = false; onOpen(!open) }
         }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(shown) { p ->
                 val done = p.sumOf { it.done }
                 val need = p.sumOf { it.need }
@@ -234,6 +235,25 @@ private fun PackList(o: OnlineState, modifier: Modifier, onReset: () -> Unit) {
 }
 
 @Composable
+private fun HeadButton(label: String, bg: Color, fg: Color = Color.White, onClick: () -> Unit) {
+    Text(
+        label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp),
+    )
+}
+
+/** 글씨만 있는 낮은 버튼 (보이는 높이 26dp, 눌리는 높이 48dp) */
+@Composable
+private fun RowScope.SlimButton(label: String, on: Boolean = false, onClick: () -> Unit) {
+    Box(Modifier.weight(1f).height(48.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(8.dp)).background(if (on) C.yellow else C.ctrl),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, color = if (on) C.ink else Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+    }
+}
+
+@Composable
 private fun AnswerPanel(o: OnlineState) {
     val a = o.answer
     val (bg, line) = when (a?.kind) {
@@ -261,9 +281,9 @@ private fun AnswerPanel(o: OnlineState) {
         ScanKind.OK, ScanKind.PEEK -> a?.nos.orEmpty().joinToString(" · ")
         ScanKind.OVER, ScanKind.UNKNOWN -> a?.boxes.orEmpty().joinToString("\n").ifEmpty { "박스 정보 없음" }
     }
-    val bigSize = when { big.length <= 3 -> 104.sp; big.length <= 7 -> 64.sp; else -> 36.sp }
+    val bigSize = when { big.length <= 7 -> 62.sp; else -> 36.sp }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(bg).border(2.dp, line, RoundedCornerShape(18.dp)).padding(14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(bg).border(2.dp, line, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
