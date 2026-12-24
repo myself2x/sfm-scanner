@@ -159,6 +159,11 @@ class BarcodeAnalyzer(
                 val best = list
                     .mapNotNull { b -> b.rawValue?.let { EpmaCode.normalize(it) to b } }
                     .filter { (code, _) -> code.isNotEmpty() && acceptCode(code) }
+                    // 화면에 보이는 바코드만 받음: 카메라는 창 밖(위아래)의 바코드까지 읽으므로
+                    .filter { (_, b) ->
+                        val r = b.boundingBox ?: return@filter false
+                        VisibleArea.contains(uprightW, uprightH, viewW, viewH, r.left, r.top, r.right, r.bottom)
+                    }
                     .minByOrNull { (_, b) ->
                         val r = b.boundingBox ?: Rect(0, 0, 0, 0)
                         val dx = r.exactCenterX() - cx
