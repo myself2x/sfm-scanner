@@ -81,6 +81,8 @@ class BarcodeAnalyzer(
     val tracker = StabilityTracker()
 
     @Volatile var paused = false
+    /** 연결용 QR코드 읽기 (출고 대조). 비어 있으면 쓰지 않음 */
+    @Volatile var onQr: ((String) -> Unit)? = null
 
     // ---------- 글자 읽기 ----------
     /** 화면(미리보기) 크기: 글자 읽기 가이드 상자를 이미지 좌표로 옮길 때 사용 */
@@ -153,6 +155,9 @@ class BarcodeAnalyzer(
 
         scanner.process(image)
             .addOnSuccessListener { list ->
+                onQr?.let { cb ->
+                    list.firstOrNull { it.format == Barcode.FORMAT_QR_CODE }?.rawValue?.let { raw -> main.post { cb(raw) } }
+                }
                 // 화면 가운데에 가장 가까운, 받아들일 수 있는 바코드 하나만 사용
                 val cx = uprightW / 2f
                 val cy = uprightH / 2f

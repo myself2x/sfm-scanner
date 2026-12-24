@@ -117,6 +117,10 @@ fun StartScreen(app: AppState) {
             DataButton(app)
         }
 
+        BigButton("출고 대조 (PC 연결 · 데모)", Modifier.fillMaxWidth(), bg = C.blue, icon = Icons.Filled.PhotoCamera, height = 60.dp) {
+            app.online.worker = worker
+            app.screen = Screen.ONLINE
+        }
         current?.let { cur ->
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.ink).padding(16.dp),

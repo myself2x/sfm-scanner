@@ -23,7 +23,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-enum class Screen { START, SCAN, BOXES, RECORDS, IMPORT, EXPORT, DATA }
+enum class Screen { START, SCAN, BOXES, RECORDS, IMPORT, EXPORT, DATA, ONLINE }
 
 /** 다른 앱에서 공유받은 파일·글 (어디에 넣을지 고르기 전) */
 data class SharedItem(val uri: android.net.Uri?, val text: String?)
@@ -62,6 +62,10 @@ class AppState(context: Context) {
     /** 데이터 메뉴에서 돌아갈 화면 */
     var dataBack by mutableStateOf(Screen.START)
     val feedback = Feedback(context)
+    /** 출고 대조에서 코드를 직접 입력하는 중 (스캐너 입력을 가로채지 않음) */
+    var onlineTyping by mutableStateOf(false)
+    /** 출고 대조 (서버 PC 연결) */
+    val online = kr.sfm.scanner.online.OnlineState(feedback)
 
     var screen by mutableStateOf(Screen.START)
     var session by mutableStateOf<Session?>(null)

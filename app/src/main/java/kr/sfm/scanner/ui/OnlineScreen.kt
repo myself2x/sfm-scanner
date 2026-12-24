@@ -1,0 +1,277 @@
+package kr.sfm.scanner.ui
+
+import android.util.Size
+import androidx.activity.compose.BackHandler
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
+import kr.sfm.scanner.AppState
+import kr.sfm.scanner.Screen
+import kr.sfm.scanner.domain.EpmaCode
+import kr.sfm.scanner.online.OnlineState
+import kr.sfm.scanner.online.ScanKind
+import kr.sfm.scanner.scan.BarcodeAnalyzer
+import java.util.concurrent.Executors
+
+/** 출고 대조: QR 연결 → 차수 선택 → 스캔. 판정은 서버 PC가 함 */
+@Composable
+fun OnlineScreen(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit) {
+    val o = app.online
+    fun back() { if (o.round != null) o.closeRound() else app.screen = Screen.START }
+    BackHandler { back() }
+
+    LaunchedEffect(o.message) { o.message?.let { app.toast = it; o.message = null } }
+    LaunchedEffect(o.linked, o.round) {
+        while (o.linked) { o.refresh(); delay(2000) }
+    }
+
+    Column(Modifier.fillMaxSize().background(C.ink).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(C.panel).clickable { back() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", tint = Color.White) }
+            Text(
+                o.round?.let { "출고 대조 · $it" } ?: "출고 대조", color = Color.White, fontSize = 20.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1,
+            )
+            o.state?.let { Text("${it.done} / ${it.need}", color = if (it.done == it.need) C.green else Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+        }
+        if (o.offline) {
+            Text(
+                "연결 끊김 · 지금 찍는 것은 세지 않습니다\n와이파이와 PC를 확인하세요. 연결되면 자동으로 이어집니다.",
+                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.red).padding(14.dp),
+            )
+        }
+        when {
+            !o.linked -> LinkView(o, cameraGranted, requestCamera)
+            o.round == null -> RoundsView(app)
+            else -> Work(app, cameraGranted, requestCamera, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun LinkView(o: OnlineState, cameraGranted: Boolean, requestCamera: () -> Unit) {
+    Text("PC 화면의 QR코드를 찍어 주세요", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Text("휴대폰과 PC가 같은 와이파이에 있어야 합니다.", color = C.muted, fontSize = 14.sp)
+    ScanCamera(cameraGranted, requestCamera, torch = false, resetKey = 0, onQr = { o.connect(it) }, onCode = {}, modifier = Modifier.fillMaxWidth().height(380.dp))
+    if (o.linking) Text("연결하는 중…", color = Color.White, fontSize = 16.sp)
+}
+
+@Composable
+private fun RoundsView(app: AppState) {
+    val o = app.online
+    Text("대조할 차수를 고르세요", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    o.rounds.forEach { r ->
+        BigButton(
+            "${r.name}  ·  ${r.done} / ${r.need}개" + if (r.done == r.need) "  완료" else "",
+            Modifier.fillMaxWidth(), bg = if (r.done == r.need) C.ctrl else C.blue, height = 64.dp,
+        ) { o.openRound(r.name) }
+    }
+    TextButton(onClick = { o.disconnect() }) { Text("다른 PC에 연결", color = C.muted) }
+}
+
+@Composable
+private fun Work(app: AppState, cameraGranted: Boolean, requestCamera: () -> Unit, modifier: Modifier) {
+    val o = app.online
+    var torch by remember { mutableStateOf(false) }
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(false to "대조 (개수에 넣기)", true to "확인만 (번호 보기)").forEach { (look, label) ->
+                val on = o.peek == look
+                Box(
+                    Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(9.dp))
+                        .background(if (on) Color.White else Color.Transparent).clickable { o.choosePeek(look) },
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, color = if (on) C.ink else C.muted, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+        ScanCamera(
+            cameraGranted, requestCamera, torch, resetKey = o.peek,
+            onQr = null, onCode = { if (!app.onlineTyping) o.scan(it) }, modifier = Modifier.fillMaxWidth().height(170.dp),
+        )
+        AnswerPanel(o)
+        LazyColumn(Modifier.weight(1f)) {
+            val lines = o.state?.lines.orEmpty().sortedBy { it.done >= it.need }
+            items(lines) { l ->
+                val full = l.done >= l.need
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(l.no, color = if (full) C.muted2 else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(l.code, color = if (full) C.muted2 else Color.White, fontFamily = Mono, fontSize = 14.sp)
+                        Text("박스 " + l.boxes.joinToString(", ").ifEmpty { "정보 없음" }, color = C.muted, fontSize = 12.sp)
+                    }
+                    Text("${l.done} / ${l.need}", color = if (full) C.green else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToolButton(Icons.Filled.FlashlightOn, "손전등", on = torch) { torch = !torch }
+            ToolButton(Icons.Filled.Keyboard, "직접 입력") { app.onlineTyping = true }
+            ToolButton(Icons.Filled.Delete, "방금 것 취소") { o.undo() }
+        }
+    }
+    if (app.onlineTyping) TypeDialog(app)
+}
+
+@Composable
+private fun AnswerPanel(o: OnlineState) {
+    val a = o.answer
+    val (bg, line) = when (a?.kind) {
+        null -> C.panel to C.line
+        ScanKind.OK -> Color(0xFF0E3A22) to C.green
+        ScanKind.PEEK -> Color(0xFF14264F) to C.blue
+        ScanKind.OVER -> Color(0xFF3A2E10) to C.amber
+        ScanKind.UNKNOWN, ScanKind.BAD -> C.redPanel to C.red
+    }
+    val title = when (a?.kind) {
+        null -> if (o.peek) "찍으면 번호만 알려줍니다" else "바코드를 찍어 주세요"
+        ScanKind.OK -> "포장번호"
+        ScanKind.PEEK -> "포장번호 (개수에 넣지 않음)"
+        ScanKind.OVER -> "초과 · 아래 박스에 다시 넣으세요"
+        ScanKind.UNKNOWN -> "주문에 없는 상품 · 아래 박스에 다시 넣으세요"
+        ScanKind.BAD -> "상품 바코드가 아닙니다"
+    }
+    val big = when (a?.kind) {
+        null, ScanKind.BAD -> ""
+        ScanKind.OK, ScanKind.PEEK -> a?.nos.orEmpty().joinToString(" · ")
+        ScanKind.OVER, ScanKind.UNKNOWN -> a?.boxes.orEmpty().joinToString("\n").ifEmpty { "박스 정보 없음" }
+    }
+    val bigSize = when { big.length <= 3 -> 104.sp; big.length <= 7 -> 64.sp; else -> 36.sp }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(bg).border(2.dp, line, RoundedCornerShape(18.dp)).padding(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (big.isNotEmpty()) Text(big, color = Color.White, fontSize = bigSize, lineHeight = bigSize * 1.1f, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (a != null) {
+            Text(a.code, color = C.muted, fontFamily = Mono, fontSize = 14.sp)
+            if (a.kind == ScanKind.OK) Text("이 번호 ${a.numNeed}개 중 ${a.numDone}개 확인", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun TypeDialog(app: AppState) {
+    var text by remember { mutableStateOf("") }
+    val code = EpmaCode.normalize(text)
+    AlertDialog(
+        onDismissRequest = { app.onlineTyping = false },
+        title = { Text("상품 코드 직접 입력") },
+        text = { OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("15자리 (${code.length}자리 입력)") }) },
+        confirmButton = {
+            TextButton(enabled = code.length == EpmaCode.LENGTH, onClick = { app.onlineTyping = false; app.online.scan(code) }) { Text("확인") }
+        },
+        dismissButton = { TextButton(onClick = { app.onlineTyping = false }) { Text("취소") } },
+    )
+}
+
+/** 카메라 미리보기 + 바코드 인식 (기존 인식기를 그대로 사용) */
+@Composable
+private fun ScanCamera(
+    granted: Boolean, request: () -> Unit, torch: Boolean, resetKey: Any,
+    onQr: ((String) -> Unit)?, onCode: (String) -> Unit, modifier: Modifier,
+) {
+    if (!granted) {
+        Box(modifier.clip(RoundedCornerShape(20.dp)).background(C.panel).clickable { request() }, contentAlignment = Alignment.Center) {
+            Text("카메라 권한이 필요합니다\n눌러서 허용", color = Color.White, textAlign = TextAlign.Center)
+        }
+        return
+    }
+    val ctx = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    val previewView = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val analyzer = remember {
+        BarcodeAnalyzer(
+            acceptCode = { onQr == null && it.length == EpmaCode.LENGTH },
+            onDetection = {}, onConfirmed = { onCode(it) }, onOcr = {},
+        ).also { it.onQr = onQr }
+    }
+    DisposableEffect(owner) {
+        var closed = false
+        val future = ProcessCameraProvider.getInstance(ctx)
+        future.addListener({
+            if (!closed) {
+                val provider = future.get()
+                val selector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                    .build()
+                val preview = Preview.Builder().setResolutionSelector(selector).build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                val analysis = ImageAnalysis.Builder().setResolutionSelector(selector)
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                analysis.setAnalyzer(executor, analyzer)
+                runCatching {
+                    provider.unbindAll()
+                    camera = provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                }
+            }
+        }, ContextCompat.getMainExecutor(ctx))
+        onDispose {
+            closed = true
+            runCatching { ProcessCameraProvider.getInstance(ctx).get().unbindAll() }
+            analyzer.close()
+            executor.shutdown()
+        }
+    }
+    LaunchedEffect(torch, camera) { camera?.cameraControl?.enableTorch(torch) }
+    LaunchedEffect(resetKey) { analyzer.tracker.reset() }
+    AndroidView({ previewView }, modifier.clip(RoundedCornerShape(20.dp)))
+}

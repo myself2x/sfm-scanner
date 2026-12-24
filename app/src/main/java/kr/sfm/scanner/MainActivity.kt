@@ -39,6 +39,7 @@ import kr.sfm.scanner.ui.DataScreen
 import kr.sfm.scanner.ui.EntrySheet
 import kr.sfm.scanner.ui.ExportScreen
 import kr.sfm.scanner.ui.ImportScreen
+import kr.sfm.scanner.ui.OnlineScreen
 import kr.sfm.scanner.ui.RecordsScreen
 import kr.sfm.scanner.ui.ScanScreen
 import kr.sfm.scanner.ui.SfmTheme
@@ -54,7 +55,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         app = AppState(applicationContext)
         scannerInput = ScannerInput { code ->
-            if (app.session != null && app.entry == null) app.record(code, InputMethod.SCANNER)
+            if (app.screen == Screen.ONLINE) app.online.scan(code)
+            else if (app.session != null && app.entry == null) app.record(code, InputMethod.SCANNER)
         }
         deviceListener = ScannerInput.watch(this) { app.updateScannerConnected(it) }
         handleShare(intent)
@@ -66,11 +68,11 @@ class MainActivity : ComponentActivity() {
                 }
                 val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { cameraGranted = it }
                 LaunchedEffect(app.screen) {
-                    if (app.screen == Screen.SCAN && !cameraGranted) permission.launch(Manifest.permission.CAMERA)
+                    if ((app.screen == Screen.SCAN || app.screen == Screen.ONLINE) && !cameraGranted) permission.launch(Manifest.permission.CAMERA)
                 }
                 // 스캔 중에는 화면을 켜 둠, 주머니 모드면 밝기 최저
                 LaunchedEffect(app.screen, app.pocketMode) {
-                    if (app.screen == Screen.SCAN) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (app.screen == Screen.SCAN || app.screen == Screen.ONLINE) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     val lp = window.attributes
                     lp.screenBrightness = if (app.pocketMode && app.screen == Screen.SCAN) 0.01f
@@ -82,7 +84,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                    val screen = if (app.session == null && app.screen != Screen.DATA) Screen.START else app.screen
+                    val screen = if (app.session == null && app.screen != Screen.DATA && app.screen != Screen.ONLINE) Screen.START else app.screen
                     when (screen) {
                         Screen.START -> StartScreen(app)
                         Screen.SCAN -> ScanScreen(app, cameraGranted) { permission.launch(Manifest.permission.CAMERA) }
@@ -91,6 +93,7 @@ class MainActivity : ComponentActivity() {
                         Screen.IMPORT -> ImportScreen(app)
                         Screen.EXPORT -> ExportScreen(app)
                         Screen.DATA -> DataScreen(app)
+                        Screen.ONLINE -> OnlineScreen(app, cameraGranted) { permission.launch(Manifest.permission.CAMERA) }
                     }
                     app.entry?.let { EntrySheet(app, it) }
                     app.pendingShare?.let { item ->
@@ -157,6 +160,9 @@ class MainActivity : ComponentActivity() {
 
     /** 블루투스 스캐너(키보드 방식) 입력을 입력칸보다 먼저 가로챔 */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::app.isInitialized && app.screen == Screen.ONLINE && app.online.round != null && !app.onlineTyping) {
+            if (scannerInput.handle(event)) return true
+        }
         if (::app.isInitialized && app.screen == Screen.SCAN && app.entry == null && app.session != null) {
             if (scannerInput.handle(event)) return true
         }
@@ -165,6 +171,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         deviceListener?.let { (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(it) }
+        app.online.release()
         app.feedback.release()
         super.onDestroy()
     }

@@ -9,11 +9,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "kr.sfm.scanner"
+        applicationId = "kr.sfm.scanner.demo" // 쓰던 앱과 따로 설치됨
         minSdk = 26
         targetSdk = 34
         versionCode = 9
-        versionName = "1.09"
+        versionName = "1.09-demo1"
     }
 
     signingConfigs {
