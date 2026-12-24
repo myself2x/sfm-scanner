@@ -143,23 +143,10 @@ private fun Work(app: AppState, cameraGranted: Boolean, requestCamera: () -> Uni
         }
         ScanCamera(
             cameraGranted, requestCamera, torch, resetKey = o.peek,
-            onQr = null, onCode = { if (!app.onlineTyping) o.scan(it) }, modifier = Modifier.fillMaxWidth().height(170.dp),
+            onQr = null, onCode = { if (!app.onlineTyping) o.scan(it) }, modifier = Modifier.fillMaxWidth().height(140.dp),
         )
         AnswerPanel(o)
-        LazyColumn(Modifier.weight(1f)) {
-            val lines = o.state?.lines.orEmpty().sortedBy { it.done >= it.need }
-            items(lines) { l ->
-                val full = l.done >= l.need
-                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(l.no, color = if (full) C.muted2 else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(l.code, color = if (full) C.muted2 else Color.White, fontFamily = Mono, fontSize = 14.sp)
-                        Text("박스 " + l.boxes.joinToString(", ").ifEmpty { "정보 없음" }, color = C.muted, fontSize = 12.sp)
-                    }
-                    Text("${l.done} / ${l.need}", color = if (full) C.green else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        PackList(o, Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ToolButton(Icons.Filled.FlashlightOn, "손전등", on = torch) { torch = !torch }
             ToolButton(Icons.Filled.Keyboard, "직접 입력") { app.onlineTyping = true }
@@ -167,6 +154,60 @@ private fun Work(app: AppState, cameraGranted: Boolean, requestCamera: () -> Uni
         }
     }
     if (app.onlineTyping) TypeDialog(app)
+}
+
+/** 포장번호(고객)별로 묶어 찾은 것·못 찾은 것을 보여줌. 덜 찾은 고객이 위로 */
+@Composable
+private fun PackList(o: OnlineState, modifier: Modifier) {
+    var onlyLeft by remember { mutableStateOf(false) }
+    val packs = o.state?.lines.orEmpty().groupBy { it.no }.values.toList()
+    val left = packs.filter { p -> p.any { it.done < it.need } }
+    val shown = if (onlyLeft) left else left + (packs - left.toSet())
+    val current = o.answer?.takeIf { it.kind == ScanKind.OK || it.kind == ScanKind.PEEK }?.nos.orEmpty()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "다 찾은 고객 ${packs.size - left.size} / ${packs.size}명", color = Color.White, fontSize = 15.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (onlyLeft) "전체 보기" else "못 찾은 것만", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (onlyLeft) C.blue else C.ctrl)
+                    .clickable { onlyLeft = !onlyLeft }.padding(horizontal = 14.dp, vertical = 12.dp),
+            )
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(shown) { p ->
+                val done = p.sumOf { it.done }
+                val need = p.sumOf { it.need }
+                val full = done >= need
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.panel)
+                        .border(2.dp, if (p[0].no in current) C.blue else C.panel, RoundedCornerShape(12.dp)).padding(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(p[0].no, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(42.dp))
+                        Text(p[0].who, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                        Text(
+                            if (full) "다 찾음 $done / $need" else "${need - done}개 못 찾음 · $done / $need",
+                            color = if (full) C.green else C.yellow, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    p.forEach { l ->
+                        val ok = l.done >= l.need
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (ok) "✓" else "–", color = if (ok) C.green else C.yellow, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(22.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(l.code, color = if (ok) C.muted else Color.White, fontFamily = Mono, fontSize = 14.sp)
+                                if (!ok) Text("박스 " + l.boxes.joinToString(", ").ifEmpty { "정보 없음" }, color = C.muted, fontSize = 13.sp)
+                            }
+                            Text("${l.done} / ${l.need}", color = if (ok) C.green else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
