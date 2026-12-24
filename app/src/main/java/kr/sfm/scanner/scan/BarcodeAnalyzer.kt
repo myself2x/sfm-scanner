@@ -83,6 +83,8 @@ class BarcodeAnalyzer(
     @Volatile var paused = false
     /** 연결용 QR코드 읽기 (출고 대조). 비어 있으면 쓰지 않음 */
     @Volatile var onQr: ((String) -> Unit)? = null
+    /** 화면에 보이는 바코드만 받음 (창이 낮으면 안 보이는 위아래 바코드까지 읽히므로) */
+    @Volatile var onlyVisible = false
 
     // ---------- 글자 읽기 ----------
     /** 화면(미리보기) 크기: 글자 읽기 가이드 상자를 이미지 좌표로 옮길 때 사용 */
@@ -164,6 +166,11 @@ class BarcodeAnalyzer(
                 val best = list
                     .mapNotNull { b -> b.rawValue?.let { EpmaCode.normalize(it) to b } }
                     .filter { (code, _) -> code.isNotEmpty() && acceptCode(code) }
+                    .filter { (_, b) ->
+                        if (!onlyVisible) return@filter true
+                        val r = b.boundingBox ?: return@filter false
+                        VisibleArea.contains(uprightW, uprightH, viewW, viewH, r.left, r.top, r.right, r.bottom)
+                    }
                     .minByOrNull { (_, b) ->
                         val r = b.boundingBox ?: Rect(0, 0, 0, 0)
                         val dx = r.exactCenterX() - cx

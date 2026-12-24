@@ -66,6 +66,7 @@ import kr.sfm.scanner.domain.EpmaCode
 import kr.sfm.scanner.online.OnlineState
 import kr.sfm.scanner.online.ScanKind
 import kr.sfm.scanner.scan.BarcodeAnalyzer
+import kr.sfm.scanner.scan.Detection
 import java.util.concurrent.Executors
 
 /** 출고 대조: QR 연결 → 차수 선택 → 스캔. 판정은 서버 PC가 함 */
@@ -360,14 +361,16 @@ private fun ScanCamera(
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var detection by remember { mutableStateOf<Detection?>(null) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val previewView = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     val analyzer = remember {
         BarcodeAnalyzer(
             acceptCode = { onQr == null && it.length == EpmaCode.LENGTH },
-            onDetection = {}, onConfirmed = { onCode(it) }, onOcr = { app?.online?.readDone(it) },
+            onDetection = { detection = it }, onConfirmed = { onCode(it) }, onOcr = { app?.online?.readDone(it) },
         ).also {
             it.onQr = onQr
+            it.onlyVisible = onQr == null
             if (app != null) {
                 it.preferCode = { c -> app.online.inOrder(c) || c in app.products.codes() }
                 // 상품 코드 목록이 있으면 거기에만 맞춤. 주문 목록에는 자동으로 맞추지 않음 (확인 창에서 사람이 고름)
@@ -414,6 +417,18 @@ private fun ScanCamera(
         Canvas(Modifier.fillMaxSize()) {
             analyzer.viewW = size.width.toInt()
             analyzer.viewH = size.height.toInt()
+            // 지금 읽고 있는 바코드에 테두리: 어느 것을 읽었는지 눈으로 확인
+            detection?.let { d ->
+                val scale = maxOf(size.width / d.imageW, size.height / d.imageH)
+                val ox = (size.width - d.imageW * scale) / 2f
+                val oy = (size.height - d.imageH * scale) / 2f
+                drawRoundRect(
+                    color = if (d.stable) Color(0xFF19C37D) else Color(0xFFF5C518),
+                    topLeft = Offset(d.box.left * scale + ox - 8f, d.box.top * scale + oy - 8f),
+                    size = androidx.compose.ui.geometry.Size(d.box.width() * scale + 16f, d.box.height() * scale + 16f),
+                    cornerRadius = CornerRadius(12f, 12f), style = Stroke(width = 6f),
+                )
+            }
             if (reading) {
                 // 글자 읽기 상자: 이 안의 글자만 읽음 (기존 스캔 화면과 같은 크기 비율)
                 val gw = size.width * 0.9f
